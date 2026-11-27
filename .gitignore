@@ -6,6 +6,7 @@ package-lock.json
 *.db
 *.db-journal
 *.db-wal
+*.db-shm
 
 # Binaries & Temporary files
 cloudflared.exe

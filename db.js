@@ -9,6 +9,19 @@ let supabase = null;
 let sqliteDb = null;
 let stmtGetUser, stmtInsertUser, stmtInsertMsg, stmtGetRecentMsgs;
 
+const MAX_USER_CACHE = 5000;
+const MAX_CACHED_MESSAGES = 100;
+const userCache = new Map();
+let recentMessagesCache = null;
+
+function cacheUser(username, token) {
+  if (userCache.size >= MAX_USER_CACHE) {
+    const oldestKey = userCache.keys().next().value;
+    userCache.delete(oldestKey);
+  }
+  userCache.set(username, token);
+}
+
 if (supabaseUrl && supabaseKey) {
   const { createClient } = require('@supabase/supabase-js');
   supabase = createClient(supabaseUrl, supabaseKey);
@@ -19,8 +32,14 @@ if (supabaseUrl && supabaseKey) {
     : path.join(__dirname, 'chat.db');
   sqliteDb = new DatabaseSync(dbPath);
 
-  // Initialize schema
+  // Performance pragmas & schema initialization
   sqliteDb.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA temp_store = MEMORY;
+    PRAGMA cache_size = -16000;
+    PRAGMA busy_timeout = 5000;
+
     CREATE TABLE IF NOT EXISTS users (
       username TEXT PRIMARY KEY,
       secret_token TEXT NOT NULL,
@@ -59,6 +78,23 @@ async function claimOrAuthenticateUser(username, providedSecret = null) {
     return { success: false, error: 'Username must be between 1 and 20 characters long.' };
   }
 
+  // Fast path: check in-memory immutable handle->token cache
+  if (userCache.has(trimmed)) {
+    const cachedToken = userCache.get(trimmed);
+    if (providedSecret && providedSecret.trim() === cachedToken) {
+      return {
+        success: true,
+        isNew: false,
+        username: trimmed,
+        token: cachedToken
+      };
+    }
+    return {
+      success: false,
+      error: 'This username is already claimed! If this is your username, please provide your private key to continue.'
+    };
+  }
+
   if (supabase) {
     const { data: existing, error: fetchErr } = await supabase
       .from('orbit_users')
@@ -89,6 +125,7 @@ async function claimOrAuthenticateUser(username, providedSecret = null) {
         return { success: false, error: 'Database error occurred. Please try again.' };
       }
 
+      cacheUser(trimmed, secretToken);
       return {
         success: true,
         isNew: true,
@@ -97,6 +134,7 @@ async function claimOrAuthenticateUser(username, providedSecret = null) {
       };
     }
 
+    cacheUser(trimmed, existing.secret_token);
     if (providedSecret && providedSecret.trim() === existing.secret_token) {
       return {
         success: true,
@@ -119,6 +157,7 @@ async function claimOrAuthenticateUser(username, providedSecret = null) {
     const secretToken = 'key_' + crypto.randomBytes(16).toString('hex');
     const now = Date.now();
     stmtInsertUser.run(trimmed, secretToken, now);
+    cacheUser(trimmed, secretToken);
 
     return {
       success: true,
@@ -128,6 +167,7 @@ async function claimOrAuthenticateUser(username, providedSecret = null) {
     };
   }
 
+  cacheUser(trimmed, existing.secret_token);
   if (providedSecret && providedSecret.trim() === existing.secret_token) {
     return {
       success: true,
@@ -152,6 +192,7 @@ async function saveMessage(username, text) {
   if (!cleanText || cleanText.length > 1000) return null;
 
   const now = Date.now();
+  let saved = null;
 
   if (supabase) {
     const { data, error } = await supabase
@@ -165,54 +206,81 @@ async function saveMessage(username, text) {
       return null;
     }
 
-    return {
+    saved = {
       id: Number(data.id),
       username: data.username,
       text: data.text,
       timestamp: Number(data.timestamp)
     };
+  } else {
+    const result = stmtInsertMsg.run(username, cleanText, now);
+    saved = {
+      id: Number(result.lastInsertRowid),
+      username,
+      text: cleanText,
+      timestamp: now
+    };
   }
 
-  const result = stmtInsertMsg.run(username, cleanText, now);
-  return {
-    id: Number(result.lastInsertRowid),
-    username,
-    text: cleanText,
-    timestamp: now
-  };
+  if (recentMessagesCache !== null) {
+    recentMessagesCache.push(saved);
+    if (recentMessagesCache.length > MAX_CACHED_MESSAGES) {
+      recentMessagesCache.shift();
+    }
+  }
+
+  return saved;
 }
 
 /**
  * Gets the most recent messages (chronological order).
  */
 async function getRecentMessages(limit = 100) {
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 100, 1000));
+
+  if (!process.env.VERCEL && safeLimit <= MAX_CACHED_MESSAGES && recentMessagesCache !== null) {
+    return recentMessagesCache.slice(-safeLimit);
+  }
+
+  const fetchLimit = !process.env.VERCEL && safeLimit <= MAX_CACHED_MESSAGES
+    ? MAX_CACHED_MESSAGES
+    : safeLimit;
+
+  let messages = [];
   if (supabase) {
     const { data, error } = await supabase
       .from('orbit_messages')
       .select('id, username, text, timestamp')
       .order('id', { ascending: false })
-      .limit(limit);
+      .limit(fetchLimit);
 
     if (error) {
       console.error('Supabase getRecentMessages error:', error);
       return [];
     }
 
-    return (data || []).reverse().map(r => ({
+    messages = (data || []).reverse().map(r => ({
       id: Number(r.id),
       username: r.username,
       text: r.text,
       timestamp: Number(r.timestamp)
     }));
+  } else {
+    const rows = stmtGetRecentMsgs.all(fetchLimit);
+    messages = rows.reverse().map(r => ({
+      id: r.id,
+      username: r.username,
+      text: r.text,
+      timestamp: r.timestamp
+    }));
   }
 
-  const rows = stmtGetRecentMsgs.all(limit);
-  return rows.reverse().map(r => ({
-    id: r.id,
-    username: r.username,
-    text: r.text,
-    timestamp: r.timestamp
-  }));
+  if (!process.env.VERCEL && safeLimit <= MAX_CACHED_MESSAGES) {
+    recentMessagesCache = messages;
+    return recentMessagesCache.slice(-safeLimit);
+  }
+
+  return messages;
 }
 
 module.exports = {

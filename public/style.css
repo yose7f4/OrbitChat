@@ -119,6 +119,8 @@ input, textarea, button {
   height: 100vh;
   z-index: 1;
   pointer-events: none;
+  contain: strict;
+  will-change: transform;
 }
 
 /* ==========================================================================
@@ -519,9 +521,13 @@ input, textarea, button {
   padding: 0.3rem 0.65rem;
   border-radius: var(--radius-sm);
   position: relative;
-  transition: background-color 140ms ease, border-color 140ms ease, backdrop-filter 140ms ease, box-shadow 140ms ease;
-  animation: logEnter 140ms ease-out;
+  contain: layout style;
+  transition: background-color 120ms ease, border-color 120ms ease;
   border: 1px solid transparent;
+}
+
+.log-row.is-live {
+  animation: logEnter 140ms ease-out;
 }
 
 @keyframes logEnter {
@@ -571,8 +577,6 @@ input, textarea, button {
   justify-content: center;
   flex-shrink: 0;
   text-transform: uppercase;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
 }
 
 .log-username {
@@ -653,8 +657,6 @@ input, textarea, button {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
   transition: border-color 100ms, color 100ms, background 100ms;
 }
 
@@ -875,8 +877,6 @@ input, textarea, button {
 
 .user-node:hover {
   background-color: rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
 }
 
 .user-presence-dot {

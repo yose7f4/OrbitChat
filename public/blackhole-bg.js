@@ -14,7 +14,7 @@ void main() {
 }`;
   const SCENE_FRAG = `precision highp float;
 
-#define MAX_STEPS 460
+#define MAX_STEPS 180
 
 /**
  * Seconds before the wound-up gas pattern hands over to a fresh copy. What
@@ -64,7 +64,7 @@ float vnoise(vec3 x) {
   vec3 i = floor(x);
   vec3 f = fract(x);
   f = f * f * (3.0 - 2.0 * f);
-  float n000 = hash13(i + vec3(0.0, 0.0, 0.0));
+  float n000 = hash13(i);
   float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
   float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
   float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
@@ -83,10 +83,13 @@ float vnoise(vec3 x) {
 float fbm(vec3 p, float lod) {
   float a = 0.5;
   float s = 0.0;
-  for (int i = 0; i < 4; i++) {
-    s += (i == 3 ? a * lod : a) * vnoise(p);
+  for (int i = 0; i < 3; i++) {
+    s += a * vnoise(p);
     p = p * 2.03 + vec3(11.3, 7.1, 3.7);
     a *= 0.5;
+  }
+  if (lod > 0.01) {
+    s += (a * lod) * vnoise(p);
   }
   return s;
 }
@@ -102,6 +105,8 @@ float fbm(vec3 p, float lod) {
  * spirals — nothing draws a spiral.
  */
 void gasAt(vec3 p, float rd, float dt, out float dens, out vec3 tint, out float heat) {
+  tint = vec3(0.0);
+  heat = 0.0;
   float rn = clamp((rd - uDiskIn) / max(0.001, uDiskOut - uDiskIn), 0.0, 1.0);
 
   // A thin sheet at the rim, flaring outward.
@@ -109,74 +114,63 @@ void gasAt(vec3 p, float rd, float dt, out float dens, out vec3 tint, out float 
   float v = p.y / tk;
   float sheet = exp(-v * v);
 
-  // Detail the ray cannot resolve is detail it should not be asking for. A ray
-  // running the length of the disc steps about a tenth of a unit at a time,
-  // and the finest octave is finer than that — sampled once each, those cells
-  // do not average out, they beat, and the arms come out combed with dashes.
-  // So the last octave fades out as the step grows.
+  // Bright at the rim, gone by the outer edge, gone again just inside it.
+  float invRd = uDiskIn / rd;
+  float inner = smoothstep(0.0, 0.07, rn);
+  float outer = 1.0 - smoothstep(0.45, 1.0, rn);
+  float prof = inner * outer * (invRd * invRd);
+
+  // Mathematically lossless early-out: max possible density is < 9.24 * sheet * prof * uDensity
+  float preDens = sheet * prof * uDensity;
+  if (preDens < 0.00010) {
+    dens = 0.0;
+    return;
+  }
+
+  // Detail the ray cannot resolve is detail it should not be asking for.
   float lod = clamp(1.0 - dt * uGrain * 14.0, 0.0, 1.0);
 
   float phi = atan(p.z, p.x);
-  // Kepler: omega goes as r^-3/2, so every radius turns at its own rate and
-  // the clouds are read in a frame that turns with them. That shear is what
-  // draws the trailing spirals — nothing here draws a spiral.
-  float omega = uSpin * pow(uDiskIn / rd, 1.5);
-  // A third axis, so two radii turning at their own rates do not read the same
-  // cloud, plus a slow creep inward so the gas falls as well as turns.
+  // Kepler: omega goes as r^-3/2.
+  float omega = uSpin * invRd * sqrt(invRd);
   float lr = log(rd) * 1.1 + uSpin * uTime * 0.05;
 
-  // Left alone, that shear never stops winding: the pattern at one radius
-  // slides past its neighbour for as long as the page is open, so the spiral
-  // tightens without limit and within a minute it is finer than a pixel and
-  // tears into moire. Real gas is spared this because turbulence keeps
-  // rebuilding it. Here two copies of the disc run the same wind on clocks
-  // half a cycle apart, and the picture crossfades from one to the other, each
-  // handing over while the other is still young. Nothing ever winds past one
-  // cycle's worth, and the crossfade lands where its layer is weightless.
   float u = uTime / WIND_CYCLE;
   float fA = fract(u);
   float fB = fract(u + 0.5);
   float w = abs(2.0 * fA - 1.0);
 
-  float cloudsA = fbm(vec3(vec2(cos(phi + omega * fA * WIND_CYCLE),
-                                sin(phi + omega * fA * WIND_CYCLE)) * (rd * uGrain), lr), lod);
-  float cloudsB = fbm(vec3(vec2(cos(phi + omega * fB * WIND_CYCLE),
-                                sin(phi + omega * fB * WIND_CYCLE)) * (rd * uGrain), lr + 40.0), lod);
-  float clouds = mix(cloudsA, cloudsB, w);
+  float rdGrain = rd * uGrain;
+  float clouds;
+  if (w < 0.005) {
+    float angA = phi + omega * fA * WIND_CYCLE;
+    clouds = fbm(vec3(vec2(cos(angA), sin(angA)) * rdGrain, lr), lod);
+  } else if (w > 0.995) {
+    float angB = phi + omega * fB * WIND_CYCLE;
+    clouds = fbm(vec3(vec2(cos(angB), sin(angB)) * rdGrain, lr + 40.0), lod);
+  } else {
+    float angA = phi + omega * fA * WIND_CYCLE;
+    float angB = phi + omega * fB * WIND_CYCLE;
+    float cloudsA = fbm(vec3(vec2(cos(angA), sin(angA)) * rdGrain, lr), lod);
+    float cloudsB = fbm(vec3(vec2(cos(angB), sin(angB)) * rdGrain, lr + 40.0), lod);
+    clouds = mix(cloudsA, cloudsB, w);
+  }
 
   // Squared for the density only, so the gaps between the filaments go
-  // properly dark instead of filling in as haze. The temperature below keeps
-  // reading the smooth version: heat should not have hard edges.
+  // properly dark instead of filling in as haze.
   float filaments = clouds * clouds * 1.75;
 
-  // Bright at the rim, gone by the outer edge, gone again just inside it.
-  float inner = smoothstep(0.0, 0.07, rn);
-  float outer = 1.0 - smoothstep(0.45, 1.0, rn);
-  float prof = inner * outer * pow(uDiskIn / rd, 2.0);
-
-  dens = max(0.0, filaments * 1.5 - 0.30) * sheet * prof * uDensity * 4.6;
+  dens = max(0.0, filaments * 1.5 - 0.30) * preDens * 4.6;
+  if (dens <= 0.001) return;
 
   // Shakura–Sunyaev: T falls as r^-3/4. The colour ramp rides it.
-  heat = pow(uDiskIn / rd, 0.8) * (0.72 + 0.55 * clouds);
+  heat = pow(invRd, 0.8) * (0.72 + 0.55 * clouds);
   tint = mix(uCool, uMid, smoothstep(0.10, 0.52, heat));
   tint = mix(tint, uHot, smoothstep(0.52, 1.05, heat));
 }
 
 /* --- stars ---------------------------------------------------------------- */
 
-/**
- * Stars are laid out on the six faces of a cube and read through whichever
- * face the ray leaves by. A grid in space would work too, until you notice
- * that a cube of space cut by the sphere of directions is a long thin sliver,
- * and every star comes out as a scratch.
- *
- * They are drawn small on purpose. The ray arrives here already bent, so this
- * sky is a lensed sky, and lensing stretches whatever it magnifies sideways.
- * A real star has no width to stretch and stays a point that merely brightens;
- * a fat blob drawn here would smear into a long arc halfway across the frame.
- * Keeping the blob near a pixel wide holds the smear to the ring around the
- * shadow, which is the one place it belongs.
- */
 vec3 starField(vec3 d) {
   vec3 a = abs(d);
   vec2 uv;
@@ -186,9 +180,10 @@ vec3 starField(vec3 d) {
   else                               { uv = d.xy / a.z; face = d.z > 0.0 ? 4.0 : 5.0; }
 
   vec3 col = vec3(0.0);
+  float layerScale = 90.0;
+  float layerDecay = 1.0;
   for (int k = 0; k < 3; k++) {
-    float sc = 90.0 * pow(2.2, float(k));
-    vec2 p = uv * sc;
+    vec2 p = uv * layerScale;
     vec2 id = floor(p);
     vec2 f = fract(p) - 0.5;
     float h = hash13(vec3(id, face * 19.0));
@@ -199,23 +194,19 @@ vec3 starField(vec3 d) {
       float warm = hash13(vec3(id, face + 51.0));
       col += s * (0.6 + 4.5 * fract(h * 97.0))
            * mix(vec3(0.72, 0.82, 1.0), vec3(1.0, 0.88, 0.72), warm)
-           / pow(2.2, float(k));
+           * layerDecay;
     }
+    layerScale *= 2.2;
+    layerDecay /= 2.2;
   }
   // A breath of dust, so the sky is not flat black between the points.
-  col += vec3(0.013, 0.017, 0.030) * fbm(d * 2.6, 1.0);
+  col += vec3(0.013, 0.017, 0.030) * fbm(d * 2.6, 0.0);
   return col;
 }
 
 /* --- march ---------------------------------------------------------------- */
 
 void main() {
-  // The ray leaves from somewhere else inside its pixel every frame, and the
-  // frames are averaged. One ray per pixel cannot resolve what happens at the
-  // shadow's rim: rays that skim the photon sphere land on wildly different
-  // parts of the disc for a hair's difference in aim, so a single sample there
-  // is a coin toss and the rim breaks into loose pixels. Ten-odd tosses per
-  // pixel, gathered over time, is what settles it.
   vec2 uv = (gl_FragCoord.xy + uJitter - uFocus * uRes) / uRes.y;
   vec3 dir = normalize(uFwd + (uv.x * uRight + uv.y * uUp) * 2.0 * uTanHalf);
 
@@ -226,106 +217,88 @@ void main() {
   vec3 hv = cross(pos, vel);
   float h2 = dot(hv, hv);
   float h = sqrt(h2);
-  /** Angle swept around the hole so far. dphi/ds = h/r², and h is constant. */
   float swept = 0.0;
 
   vec3 col = vec3(0.0);
   float transmit = 1.0;
   bool captured = false;
 
-  // Where inside its step each ray reads the gas. Always reading the middle
-  // beats the step pattern against the disc into rings — worst in the halo,
-  // where lensing packs a hundred radii into a few pixels. So each pixel
-  // starts somewhere else, and then walks the read on by the golden ratio at
-  // every step: one fixed offset per pixel is not enough, because the steps
-  // themselves shorten in a smooth pattern as the ray nears the disc and a
-  // fixed offset rides that pattern instead of breaking it up.
+  float diskIn2 = uDiskIn * uDiskIn;
+  float diskOut2 = uDiskOut * uDiskOut;
+  float diskRange = max(0.001, uDiskOut - uDiskIn);
+  float skyR2 = uSkyR * uSkyR;
+  float diskCheckR = uDiskOut * 1.25;
+  float thick5 = uThick * 5.0;
+
   float jitter = fract(sin(dot(gl_FragCoord.xy + uSeed, vec2(12.9898, 78.233))) * 43758.5453);
 
   for (int i = 0; i < MAX_STEPS; i++) {
     if (float(i) >= uSteps) break;
 
     float r2 = dot(pos, pos);
-    float r = sqrt(r2);
-
-    if (r < 1.0) { captured = true; break; }          // through the horizon
-    if (r > uSkyR && dot(pos, vel) > 0.0) break;      // gone, and not coming back
+    if (r2 < 1.0) { captured = true; break; }          // through the horizon
+    if (r2 > skyR2 && dot(pos, vel) > 0.0) break;     // gone, and not coming back
     if (transmit < 0.004) break;                      // nothing behind this is visible
 
+    float invR = inversesqrt(r2);
+    float r = r2 * invR;
     float dt = clamp(0.14 * (r - 1.0), 0.025, 1.1);
 
     // Never step more than half the way to the disc plane while the disc is
     // still in radial reach, or a grazing ray tunnels clean through it.
-    if (r < uDiskOut * 1.25) {
-      float rn = clamp((r - uDiskIn) / max(0.001, uDiskOut - uDiskIn), 0.0, 1.0);
+    if (r < diskCheckR) {
+      float rn = clamp((r - uDiskIn) / diskRange, 0.0, 1.0);
       float tk = uThick * (0.35 + 1.25 * rn);
       dt = min(dt, max(tk * 0.38, abs(pos.y) * 0.5));
     }
 
     swept += h * dt / r2;
-
-    // How much the deeper images are worth. A ray that skims the photon sphere
-    // wraps the hole again and again, and each wrap paints another, tighter
-    // copy of the disc against the shadow. Those copies are real, and they are
-    // faint: every extra turn costs a factor of about e^2pi. Given full
-    // brightness they instead pile into a hairline ring which no single ray
-    // per pixel can resolve — past the photon sphere the arrival angle swings
-    // wildly between neighbouring pixels, so the ring comes out as a broken
-    // string of sparks that crawl as the gas turns. Charging each turn its
-    // proper cost puts it back in its place: a soft rim, not a dotted circle.
-    // Half a turn is free, which leaves the halo — that one only bends.
     float deep = exp(-1.3 * max(0.0, swept - 4.6));
 
     jitter = fract(jitter + 0.6180339887);
     vec3 mid = pos + vel * (dt * jitter);
-    float rd = length(mid.xz);
 
-    if (rd > uDiskIn && rd < uDiskOut && abs(mid.y) < uThick * 5.0) {
-      float dens;
-      float heat;
-      vec3 tint;
-      gasAt(mid, rd, dt, dens, tint, heat);
+    if (abs(mid.y) < thick5) {
+      float rd2 = dot(mid.xz, mid.xz);
+      if (rd2 > diskIn2 && rd2 < diskOut2) {
+        float rd = sqrt(rd2);
+        float dens;
+        float heat;
+        vec3 tint;
+        gasAt(mid, rd, dt, dens, tint, heat);
 
-      if (dens > 0.001) {
-        // Beaming. The gas orbits at sqrt(M/r) with M = 1/2, so 0.41c at the
-        // rim. g folds in the boost and the climb out of the well; flux goes
-        // as g³, and uDoppler dials that exponent down to nothing.
-        vec3 tang = normalize(cross(vec3(0.0, 1.0, 0.0), vec3(mid.x, 0.0, mid.z)));
-        float beta = min(0.85, sqrt(0.5 / max(rd, 1.5)));
-        float gam = inversesqrt(max(1e-4, 1.0 - beta * beta));
-        vec3 toObs = -normalize(vel);
-        float g = 1.0 / (gam * (1.0 - beta * dot(tang, toObs)));
-        g *= sqrt(max(0.05, 1.0 - 1.0 / rd));
-        float boost = pow(max(g, 0.02), 3.0 * uDoppler);
+        if (dens > 0.001) {
+          vec3 tang = vec3(-mid.z, 0.0, mid.x) / rd;
+          float beta = min(0.85, sqrt(0.5 / max(rd, 1.5)));
+          float gam = inversesqrt(max(1e-4, 1.0 - beta * beta));
+          vec3 toObs = -normalize(vel);
+          float g = 1.0 / (gam * (1.0 - beta * dot(tang, toObs)));
+          g *= sqrt(max(0.05, 1.0 - 1.0 / rd));
+          float boost = pow(max(g, 0.02), 3.0 * uDoppler);
 
-        // Coming at you it also runs blue, going away it runs red.
-        vec3 shift = mix(
-          vec3(1.0),
-          g > 1.0 ? vec3(0.86, 0.94, 1.14) : vec3(1.15, 0.82, 0.62),
-          clamp(abs(g - 1.0) * 1.6, 0.0, 1.0) * uDoppler
-        );
+          vec3 shift = mix(
+            vec3(1.0),
+            g > 1.0 ? vec3(0.86, 0.94, 1.14) : vec3(1.15, 0.82, 0.62),
+            clamp(abs(g - 1.0) * 1.6, 0.0, 1.0) * uDoppler
+          );
 
-        float emit = uBright * (0.26 + 2.0 * heat * heat);
-        col += tint * shift * (emit * boost * dens * transmit * dt * deep);
-        transmit *= exp(-dens * 0.30 * dt);
+          float emit = uBright * (0.26 + 2.0 * heat * heat);
+          col += tint * shift * (emit * boost * dens * transmit * dt * deep);
+          transmit *= exp(-dens * 0.30 * dt);
+        }
       }
     }
 
     // u'' + u = 3M u², in Cartesian form.
-    vec3 acc = -1.5 * h2 * pos / (r2 * r2 * r);
+    float invR2 = invR * invR;
+    vec3 acc = (-1.5 * h2 * invR2 * invR2 * invR) * pos;
     vel += acc * dt;
     pos += vel * dt;
   }
 
   if (!captured && uStars > 0.001) {
-    // Lensing stretches an image sideways, and a star's flux does not grow to
-    // fill it: a magnified point stays as bright, it does not become a bright
-    // streak. The stretch is the ratio of the angle the ray left at to the
-    // angle it ended up travelling at, both measured off the line to the hole,
-    // and dividing the light by it puts the flux back where it belongs. Long
-    // arcs then fade as they lengthen instead of scratching across the frame.
     vec3 toHole = normalize(-uCamPos);
-    float sI = length(cross(normalize(dir), toHole));
+    float sI = length(cross(dir, toHole));
     float sS = length(cross(normalize(vel), toHole));
     float stretch = clamp(sI / max(1e-3, sS), 1.0, 40.0);
     col += starField(normalize(vel)) * uStars * transmit / stretch;
@@ -458,31 +431,37 @@ void main() {
     glow: 1.35,
     exposure: 1.0,
     vignette: 0.25,
-    steps: 220,          // High quality, 60fps fast
-    resolution: 0.75,
-    maxDpr: 1.75,
+    steps: 150,          // Balanced high-quality steps (TAA smooths edges)
+    resolution: 0.55,    // Lower internal scale recovered cleanly via Halton TAA + Bloom
+    maxDpr: 1.5,
     focus: [0.65, 0.45], // Positioned nicely behind chat feed
     scrim: "none",
     scrimStrength: 0.85,
     paused: false,
   };
 
-  const opts = {
-    alpha: false,
-    antialias: false,
-    depth: false,
-    stencil: false,
-    powerPreference: "high-performance",
-    preserveDrawingBuffer: false,
-  };
+  // Precompute static shader constants once
+  const hotLinear = hexToLinear(props.hotColor);
+  const midLinear = hexToLinear(props.midColor);
+  const coolLinear = hexToLinear(props.coolColor);
+  const diskOuterVal = Math.max(props.diskInner + 0.5, props.diskOuter);
+  const diskInnerVal = Math.max(1.05, props.diskInner);
+  const tanHalfVal = Math.tan(Math.max(8, Math.min(110, props.fov)) * 0.5 * RAD);
+  const distVal = Math.max(2.2, props.distance);
+  const skyRVal = Math.max(distVal * 1.35, diskOuterVal * 2.4);
+  const rollRad = props.roll * RAD;
+  const cosRoll = Math.cos(rollRad);
+  const sinRoll = Math.sin(rollRad);
+  const scrimDirVal = props.scrim === "left" ? 1 : props.scrim === "right" ? 2 : props.scrim === "top" ? 3 : props.scrim === "bottom" ? 4 : 0;
 
-  const gl = canvas.getContext("webgl2", opts) || canvas.getContext("webgl", opts);
-  if (!gl) return;
-
-  const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-  const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "") : "";
-  const software = /swiftshader|llvmpipe|softpipe|software|microsoft basic/i.test(renderer);
-  const isGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
+  let gl = null;
+  let software = false;
+  let isGL2 = false;
+  let hdr = true;
+  let texType = 0;
+  let internal = 0;
+  let filter = 0;
+  let pack = 1;
 
   function compile(type, src) {
     const sh = gl.createShader(type);
@@ -521,30 +500,6 @@ void main() {
     }
     return { program, u };
   }
-
-  let hdr = true;
-  let texType = gl.UNSIGNED_BYTE;
-  let internal = gl.RGBA;
-  if (isGL2) {
-    const g2 = gl;
-    const ok = g2.getExtension("EXT_color_buffer_half_float") || g2.getExtension("EXT_color_buffer_float");
-    if (ok) {
-      texType = g2.HALF_FLOAT;
-      internal = g2.RGBA16F;
-    } else hdr = false;
-  } else {
-    const hf = gl.getExtension("OES_texture_half_float");
-    const cb = gl.getExtension("EXT_color_buffer_half_float");
-    if (hf && cb) texType = hf.HALF_FLOAT_OES;
-    else hdr = false;
-  }
-  if (!hdr) {
-    texType = gl.UNSIGNED_BYTE;
-    internal = gl.RGBA;
-  }
-  const linearOK = isGL2 || !!gl.getExtension("OES_texture_half_float_linear") || !hdr;
-  const filter = linearOK ? gl.LINEAR : gl.NEAREST;
-  const pack = hdr ? 1 : 0.12;
 
   function makeTarget(w, h) {
     const tex = gl.createTexture();
@@ -586,6 +541,60 @@ void main() {
   let sceneW = 0;
   let sceneH = 0;
 
+  // Adaptive quality state (prevents GPU overload on slower devices)
+  let dynamicScale = props.resolution;
+  let dynamicSteps = props.steps;
+  let emaDt = 16.7;
+  let slowFrames = 0;
+  let fastFrames = 0;
+  let lastAdaptTime = 0;
+
+  function uploadStaticUniforms() {
+    const su = sceneProg.u;
+    gl.useProgram(sceneProg.program);
+    gl.uniform1f(su.uTanHalf, tanHalfVal);
+    gl.uniform2f(su.uFocus, props.focus[0], 1 - props.focus[1]);
+    gl.uniform1f(su.uSkyR, skyRVal);
+    gl.uniform1f(su.uDiskIn, diskInnerVal);
+    gl.uniform1f(su.uDiskOut, diskOuterVal);
+    gl.uniform1f(su.uThick, Math.max(0.02, props.diskThickness));
+    gl.uniform1f(su.uDensity, Math.max(0, props.diskDensity));
+    gl.uniform1f(su.uSpin, props.spinSpeed * 6.2831853);
+    gl.uniform1f(su.uGrain, Math.max(0.02, props.grain));
+    gl.uniform1f(su.uBright, Math.max(0, props.brightness));
+    gl.uniform1f(su.uDoppler, Math.max(0, Math.min(1, props.doppler)));
+    gl.uniform3f(su.uHot, hotLinear[0], hotLinear[1], hotLinear[2]);
+    gl.uniform3f(su.uMid, midLinear[0], midLinear[1], midLinear[2]);
+    gl.uniform3f(su.uCool, coolLinear[0], coolLinear[1], coolLinear[2]);
+    gl.uniform1f(su.uStars, Math.max(0, props.starBrightness));
+    gl.uniform1f(su.uEncode, hdr ? 0 : 1);
+
+    gl.useProgram(blendProg.program);
+    gl.uniform1i(blendProg.u.uCur, 0);
+    gl.uniform1i(blendProg.u.uPrev, 1);
+
+    gl.useProgram(brightProg.program);
+    gl.uniform1i(brightProg.u.uTex, 0);
+    gl.uniform1f(brightProg.u.uDecode, hdr ? 0 : 1);
+    gl.uniform1f(brightProg.u.uPack, pack);
+    gl.uniform1f(brightProg.u.uThreshold, 0.82);
+
+    gl.useProgram(blurProg.program);
+    gl.uniform1i(blurProg.u.uTex, 0);
+
+    const cu = compProg.u;
+    gl.useProgram(compProg.program);
+    gl.uniform1i(cu.uScene, 0);
+    gl.uniform1i(cu.uBloom, 1);
+    gl.uniform1f(cu.uDecode, hdr ? 0 : 1);
+    gl.uniform1f(cu.uPack, pack);
+    gl.uniform1f(cu.uGlow, Math.max(0, props.glow) * 0.28);
+    gl.uniform1f(cu.uExposure, Math.max(0.05, props.exposure));
+    gl.uniform1f(cu.uVignette, Math.max(0, Math.min(1, props.vignette)));
+    gl.uniform1f(cu.uScrimDir, scrimDirVal);
+    gl.uniform1f(cu.uScrimAmt, Math.max(0, Math.min(1, props.scrimStrength)));
+  }
+
   function build() {
     sceneProg = link(SCENE_FRAG);
     blendProg = link(BLEND_FRAG);
@@ -601,6 +610,7 @@ void main() {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
+    uploadStaticUniforms();
     return true;
   }
 
@@ -619,10 +629,11 @@ void main() {
   }
 
   function resize() {
+    if (!gl || !sceneProg) return;
     const dpr = software ? 1 : Math.min(window.devicePixelRatio || 1, Math.max(1, props.maxDpr));
     const cssW = Math.max(1, Math.round(window.innerWidth));
     const cssH = Math.max(1, Math.round(window.innerHeight));
-    const scale = software ? 0.34 : Math.min(1, Math.max(0.4, props.resolution));
+    const scale = software ? 0.34 : Math.min(0.75, Math.max(0.34, dynamicScale));
     const w = Math.max(2, Math.round(cssW * dpr));
     const h = Math.max(2, Math.round(cssH * dpr));
     const sw = Math.max(2, Math.round(w * scale));
@@ -644,6 +655,15 @@ void main() {
     const bh = Math.max(2, sh >> 2);
     bloomA = makeTarget(bw, bh);
     bloomB = makeTarget(bw, bh);
+
+    if (scene && histA && histB && bloomA && bloomB) {
+      gl.useProgram(sceneProg.program);
+      gl.uniform2f(sceneProg.u.uRes, scene.w, scene.h);
+      gl.useProgram(brightProg.program);
+      gl.uniform2f(brightProg.u.uTexel, 1 / histB.w, 1 / histB.h);
+      gl.useProgram(compProg.program);
+      gl.uniform2f(compProg.u.uRes, width, height);
+    }
   }
 
   let clock = 0;
@@ -679,11 +699,12 @@ void main() {
   let startX = 0, startY = 0;
 
   window.addEventListener("pointerdown", (e) => {
-    if (['INPUT', 'TEXTAREA', 'BUTTON', 'A'].includes(e.target.tagName)) return;
+    const tag = e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return;
     isDragging = true;
     startX = e.clientX;
     startY = e.clientY;
-  });
+  }, { passive: true });
 
   window.addEventListener("pointermove", (e) => {
     targetPointerX = (e.clientX / window.innerWidth - 0.5) * 2;
@@ -696,10 +717,10 @@ void main() {
       startX = e.clientX;
       startY = e.clientY;
     }
-  });
+  }, { passive: true });
 
-  window.addEventListener("pointerup", () => { isDragging = false; });
-  window.addEventListener("pointercancel", () => { isDragging = false; });
+  window.addEventListener("pointerup", () => { isDragging = false; }, { passive: true });
+  window.addEventListener("pointercancel", () => { isDragging = false; }, { passive: true });
 
   function render(t) {
     if (!sceneProg || !blendProg || !brightProg || !blurProg || !compProg) return;
@@ -711,54 +732,29 @@ void main() {
     const C = props;
     const az = (C.azimuth + dragAzimuth + pointerX * 18 + C.orbitSpeed * t) * RAD;
     const el = Math.max(-85, Math.min(85, C.elevation + dragElevation + pointerY * 12)) * RAD;
-    const dist = Math.max(2.2, C.distance);
     const ce = Math.cos(el);
-    const camX = dist * ce * Math.cos(az);
-    const camY = dist * Math.sin(el);
-    const camZ = dist * ce * Math.sin(az);
+    const camX = distVal * ce * Math.cos(az);
+    const camY = distVal * Math.sin(el);
+    const camZ = distVal * ce * Math.sin(az);
 
-    const fx = -camX / dist, fy = -camY / dist, fz = -camZ / dist;
+    const fx = -camX / distVal, fy = -camY / distVal, fz = -camZ / distVal;
     let rx = fz, ry = 0, rz = -fx;
     const rl = Math.hypot(rx, ry, rz) || 1;
     rx /= rl; ry /= rl; rz /= rl;
-    let ux = ry * fz - rz * fy;
-    let uy = rz * fx - rx * fz;
-    let uz = rx * fy - ry * fx;
-    const cr = Math.cos(C.roll * RAD);
-    const sr = Math.sin(C.roll * RAD);
-    const RX = rx * cr + ux * sr, RY = ry * cr + uy * sr, RZ = rz * cr + uz * sr;
-    const UX = -rx * sr + ux * cr, UY = -ry * sr + uy * cr, UZ = -rz * sr + uz * cr;
-
-    const hot = hexToLinear(C.hotColor);
-    const mid = hexToLinear(C.midColor);
-    const cool = hexToLinear(C.coolColor);
-    const outer = Math.max(C.diskInner + 0.5, C.diskOuter);
+    const ux = ry * fz - rz * fy;
+    const uy = rz * fx - rx * fz;
+    const uz = rx * fy - ry * fx;
+    const RX = rx * cosRoll + ux * sinRoll, RY = ry * cosRoll + uy * sinRoll, RZ = rz * cosRoll + uz * sinRoll;
+    const UX = -rx * sinRoll + ux * cosRoll, UY = -ry * sinRoll + uy * cosRoll, UZ = -rz * sinRoll + uz * cosRoll;
 
     pass(sceneProg, scene);
     const u = sceneProg.u;
-    gl.uniform2f(u.uRes, scene.w, scene.h);
     gl.uniform1f(u.uTime, t);
     gl.uniform3f(u.uCamPos, camX, camY, camZ);
     gl.uniform3f(u.uRight, RX, RY, RZ);
     gl.uniform3f(u.uUp, UX, UY, UZ);
     gl.uniform3f(u.uFwd, fx, fy, fz);
-    gl.uniform1f(u.uTanHalf, Math.tan(Math.max(8, Math.min(110, C.fov)) * 0.5 * RAD));
-    gl.uniform2f(u.uFocus, C.focus[0], 1 - C.focus[1]);
-    gl.uniform1f(u.uSteps, software ? 120 : Math.max(60, Math.min(460, Math.round(C.steps))));
-    gl.uniform1f(u.uSkyR, Math.max(dist * 1.35, outer * 2.4));
-    gl.uniform1f(u.uDiskIn, Math.max(1.05, C.diskInner));
-    gl.uniform1f(u.uDiskOut, outer);
-    gl.uniform1f(u.uThick, Math.max(0.02, C.diskThickness));
-    gl.uniform1f(u.uDensity, Math.max(0, C.diskDensity));
-    gl.uniform1f(u.uSpin, C.spinSpeed * 6.2831853);
-    gl.uniform1f(u.uGrain, Math.max(0.02, C.grain));
-    gl.uniform1f(u.uBright, Math.max(0, C.brightness));
-    gl.uniform1f(u.uDoppler, Math.max(0, Math.min(1, C.doppler)));
-    gl.uniform3f(u.uHot, hot[0], hot[1], hot[2]);
-    gl.uniform3f(u.uMid, mid[0], mid[1], mid[2]);
-    gl.uniform3f(u.uCool, cool[0], cool[1], cool[2]);
-    gl.uniform1f(u.uStars, Math.max(0, C.starBrightness));
-    gl.uniform1f(u.uEncode, hdr ? 0 : 1);
+    gl.uniform1f(u.uSteps, software ? 96 : Math.max(60, Math.min(180, Math.round(dynamicSteps))));
     const h = HALTON[settled % HALTON.length];
     gl.uniform2f(u.uJitter, h[0] - 0.5, h[1] - 0.5);
     gl.uniform1f(u.uSeed, (settled % 64) * 17.13);
@@ -768,8 +764,6 @@ void main() {
     pass(blendProg, histB);
     bind(scene.tex, 0);
     bind(histA.tex, 1);
-    gl.uniform1i(blendProg.u.uCur, 0);
-    gl.uniform1i(blendProg.u.uPrev, 1);
     gl.uniform1f(blendProg.u.uAlpha, alpha);
     draw();
     const shown = histB;
@@ -780,17 +774,11 @@ void main() {
 
     pass(brightProg, bloomA);
     bind(shown.tex, 0);
-    gl.uniform1i(brightProg.u.uTex, 0);
-    gl.uniform2f(brightProg.u.uTexel, 1 / shown.w, 1 / shown.h);
-    gl.uniform1f(brightProg.u.uDecode, hdr ? 0 : 1);
-    gl.uniform1f(brightProg.u.uPack, pack);
-    gl.uniform1f(brightProg.u.uThreshold, 0.82);
     draw();
 
     const blurStep = (src, dst, dx, dy) => {
       pass(blurProg, dst);
       bind(src.tex, 0);
-      gl.uniform1i(blurProg.u.uTex, 0);
       gl.uniform2f(blurProg.u.uStep, dx / dst.w, dy / dst.h);
       draw();
     };
@@ -802,31 +790,143 @@ void main() {
     pass(compProg, null);
     bind(shown.tex, 0);
     bind(bloomA.tex, 1);
-    gl.uniform1i(compProg.u.uScene, 0);
-    gl.uniform1i(compProg.u.uBloom, 1);
-    gl.uniform2f(compProg.u.uRes, width, height);
-    gl.uniform1f(compProg.u.uDecode, hdr ? 0 : 1);
-    gl.uniform1f(compProg.u.uPack, pack);
-    gl.uniform1f(compProg.u.uGlow, Math.max(0, C.glow) * 0.28);
-    gl.uniform1f(compProg.u.uExposure, Math.max(0.05, C.exposure));
-    gl.uniform1f(compProg.u.uVignette, Math.max(0, Math.min(1, C.vignette)));
-    gl.uniform1f(compProg.u.uScrimDir, C.scrim === "left" ? 1 : C.scrim === "right" ? 2 : C.scrim === "top" ? 3 : C.scrim === "bottom" ? 4 : 0);
-    gl.uniform1f(compProg.u.uScrimAmt, Math.max(0, Math.min(1, C.scrimStrength)));
     gl.uniform1f(compProg.u.uSeed, (t * 60) % 1000);
     draw();
   }
 
+  function adaptQuality(now, frameMs) {
+    if (software || frameMs <= 0 || frameMs > 200) return;
+    emaDt = emaDt * 0.9 + frameMs * 0.1;
+
+    if (emaDt > 24) {
+      slowFrames++;
+      fastFrames = 0;
+    } else if (emaDt < 17.5) {
+      fastFrames++;
+      slowFrames = 0;
+    } else {
+      slowFrames = 0;
+      fastFrames = 0;
+    }
+
+    if (now - lastAdaptTime < 1500) return;
+
+    if (slowFrames >= 18) {
+      lastAdaptTime = now;
+      slowFrames = 0;
+      const nextSteps = Math.max(100, dynamicSteps - 20);
+      const nextScale = Math.max(0.36, Math.round((dynamicScale - 0.08) * 100) / 100);
+      if (nextSteps !== dynamicSteps || nextScale !== dynamicScale) {
+        dynamicSteps = nextSteps;
+        if (nextScale !== dynamicScale) {
+          dynamicScale = nextScale;
+          resize();
+        }
+      }
+    } else if (fastFrames >= 90 && (dynamicScale < 0.6 || dynamicSteps < 160)) {
+      lastAdaptTime = now;
+      fastFrames = 0;
+      const nextSteps = Math.min(160, dynamicSteps + 10);
+      const nextScale = Math.min(0.6, Math.round((dynamicScale + 0.05) * 100) / 100);
+      if (nextSteps !== dynamicSteps || nextScale !== dynamicScale) {
+        dynamicSteps = nextSteps;
+        if (nextScale !== dynamicScale) {
+          dynamicScale = nextScale;
+          resize();
+        }
+      }
+    }
+  }
+
   function tick(now) {
-    if (!running) return;
+    if (!running || document.hidden) {
+      raf = 0;
+      return;
+    }
     raf = requestAnimationFrame(tick);
-    const dt = lastFrame ? Math.min(0.05, (now - lastFrame) / 1000) : 0;
+    const frameMs = lastFrame ? (now - lastFrame) : 0;
+    const dt = frameMs ? Math.min(0.05, frameMs / 1000) : 0;
     lastFrame = now;
+    if (frameMs > 0) adaptQuality(now, frameMs);
     if (!props.paused) clock += dt;
     render(clock);
   }
 
-  if (!build()) return;
-  window.addEventListener("resize", resize);
-  resize();
-  raf = requestAnimationFrame(tick);
+  let resizeRaf = 0;
+  function scheduleResize() {
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      resize();
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      lastFrame = 0;
+    } else if (running && !raf && sceneProg) {
+      lastFrame = 0;
+      raf = requestAnimationFrame(tick);
+    }
+  });
+
+  function init() {
+    const opts = {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: "high-performance",
+      preserveDrawingBuffer: false,
+    };
+
+    gl = canvas.getContext("webgl2", opts) || canvas.getContext("webgl", opts);
+    if (!gl) return;
+
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "") : "";
+    software = /swiftshader|llvmpipe|softpipe|software|microsoft basic/i.test(renderer);
+    isGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
+
+    hdr = true;
+    texType = gl.UNSIGNED_BYTE;
+    internal = gl.RGBA;
+    if (isGL2) {
+      const ok = gl.getExtension("EXT_color_buffer_half_float") || gl.getExtension("EXT_color_buffer_float");
+      if (ok) {
+        texType = gl.HALF_FLOAT;
+        internal = gl.RGBA16F;
+      } else hdr = false;
+    } else {
+      const hf = gl.getExtension("OES_texture_half_float");
+      const cb = gl.getExtension("EXT_color_buffer_half_float");
+      if (hf && cb) texType = hf.HALF_FLOAT_OES;
+      else hdr = false;
+    }
+    if (!hdr) {
+      texType = gl.UNSIGNED_BYTE;
+      internal = gl.RGBA;
+    }
+    const linearOK = isGL2 || !!gl.getExtension("OES_texture_half_float_linear") || !hdr;
+    filter = linearOK ? gl.LINEAR : gl.NEAREST;
+    pack = hdr ? 1 : 0.12;
+
+    if (!build()) return;
+    window.addEventListener("resize", scheduleResize, { passive: true });
+    resize();
+    if (!document.hidden) {
+      raf = requestAnimationFrame(tick);
+    }
+  }
+
+  // Defer WebGL initialization slightly so initial HTML paint & chat socket connect immediately
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => setTimeout(init, 0));
+  } else {
+    setTimeout(init, 0);
+  }
 })();

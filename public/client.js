@@ -61,9 +61,14 @@
   let lastMessageSender = null;
   let lastMessageTime = 0;
   let lastMessageDateStr = '';
+  let clientMsgSeq = 0;
+  let lastMsgValueLen = 0;
+  let sharedAudioCtx = null;
 
   // Local reaction storage: messageId -> Map<emoji, Set<username>>
   const reactionMap = new Map();
+  // Optimistic pending messages: clientMsgId -> row Element
+  const pendingRows = new Map();
 
   // Subtle, desaturated border/tint variation for square monogram tiles (NO rainbow)
   const TILE_TINTS = [
@@ -98,31 +103,38 @@
     return d.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
   }
 
-  // Synthesized audio chime (Web Audio API)
+  // Synthesized audio chime (Web Audio API) — reuses a single AudioContext
   function playBeep() {
     if (!soundEnabled) return;
     try {
-      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      if (!sharedAudioCtx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        sharedAudioCtx = new AudioCtx();
+      }
+      if (sharedAudioCtx.state === 'suspended') {
+        sharedAudioCtx.resume();
+      }
+      const now = sharedAudioCtx.currentTime;
+      const osc = sharedAudioCtx.createOscillator();
+      const gain = sharedAudioCtx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(440, audioCtx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.04, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
+      osc.frequency.setValueAtTime(440, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.08);
+      gain.gain.setValueAtTime(0.04, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
       osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.12);
+      gain.connect(sharedAudioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
     } catch (e) {
       // Audio context may require prior user interaction
     }
   }
 
+  const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   function escapeHTML(str) {
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
+    return String(str).replace(/[&<>"']/g, (ch) => HTML_ESCAPE_MAP[ch]);
   }
 
   function isUserNearBottom() {
@@ -144,21 +156,23 @@
   }
 
   // Show date divider if calendar day changes
-  function checkDateDivider(timestamp) {
+  function checkDateDivider(timestamp, target = messagesList) {
     const dateStr = formatDateHeader(timestamp);
     if (dateStr !== lastMessageDateStr) {
       lastMessageDateStr = dateStr;
       const div = document.createElement('div');
       div.className = 'date-divider';
       div.innerHTML = `<span class="date-divider-label font-mono">${escapeHTML(dateStr)}</span>`;
-      messagesList.appendChild(div);
+      target.appendChild(div);
     }
   }
 
   // Render a chat message log entry
-  function appendMessage(msg, isOwn = false) {
-    emptyState.classList.add('hidden');
-    checkDateDivider(msg.timestamp);
+  function appendMessage(msg, isOwn = false, target = messagesList, animate = true) {
+    if (target === messagesList) {
+      emptyState.classList.add('hidden');
+    }
+    checkDateDivider(msg.timestamp, target);
 
     const now = msg.timestamp;
     const isConsecutive = (lastMessageSender === msg.username) && (now - lastMessageTime < 120000); // 2 minutes
@@ -166,17 +180,16 @@
     lastMessageTime = now;
 
     const row = document.createElement('div');
-    row.className = `log-row ${isOwn ? 'is-own' : ''} ${isConsecutive ? 'group-cont' : 'group-start'}`;
-    row.setAttribute('data-id', msg.id || ('temp_' + Math.random()));
-    row.setAttribute('data-time', formatTime(now));
+    row.className = `log-row${isOwn ? ' is-own' : ''}${isConsecutive ? ' group-cont' : ' group-start'}${animate ? ' is-live' : ''}`;
+    const msgId = String(msg.id || ('temp_' + (++clientMsgSeq)));
+    const timeStr = formatTime(now);
+    row.setAttribute('data-id', msgId);
+    row.setAttribute('data-time', timeStr);
 
     const tileStyle = getMonogramStyle(msg.username);
     const initial = escapeHTML(getFirstChar(msg.username));
     const safeUser = escapeHTML(msg.username);
     const safeText = escapeHTML(msg.text);
-    const timeStr = formatTime(now);
-
-    const msgId = String(msg.id || Date.now());
 
     row.innerHTML = `
       <div class="log-meta-line">
@@ -194,33 +207,44 @@
       </div>
     `;
 
-    // Reaction handler for this row
-    const reactionsContainer = row.querySelector('.log-reactions');
-    reactionsContainer.querySelectorAll('.rx-pill').forEach(btn => {
-      const emoji = btn.getAttribute('data-emoji');
-      btn.addEventListener('click', () => toggleReaction(msgId, emoji, btn));
-    });
+    target.appendChild(row);
+    if (target === messagesList) {
+      scrollToBottom(isOwn);
+    }
+    return row;
+  }
 
-    const addRxBtn = reactionsContainer.querySelector('.btn-add-rx');
-    addRxBtn.addEventListener('click', () => {
+  // Event delegation for reactions (avoids 300+ per-row click listeners)
+  messagesList.addEventListener('click', (e) => {
+    const rxBtn = e.target.closest('.rx-pill');
+    if (rxBtn) {
+      const container = rxBtn.closest('.log-reactions');
+      if (!container) return;
+      const msgId = container.getAttribute('data-msg-id');
+      const emoji = rxBtn.getAttribute('data-emoji');
+      toggleReaction(msgId, emoji, rxBtn);
+      return;
+    }
+
+    const addRxBtn = e.target.closest('.btn-add-rx');
+    if (addRxBtn) {
+      const container = addRxBtn.closest('.log-reactions');
+      if (!container) return;
+      const msgId = container.getAttribute('data-msg-id');
       const extraEmojis = ['❤️', '🔥', '👀'];
       const chosen = extraEmojis[Math.floor(Math.random() * extraEmojis.length)];
-      let existingBtn = reactionsContainer.querySelector(`.rx-pill[data-emoji="${chosen}"]`);
+      let existingBtn = container.querySelector(`.rx-pill[data-emoji="${chosen}"]`);
       if (!existingBtn) {
         existingBtn = document.createElement('button');
         existingBtn.type = 'button';
         existingBtn.className = 'rx-pill';
         existingBtn.setAttribute('data-emoji', chosen);
         existingBtn.innerHTML = `${chosen} <span class="rx-count">0</span>`;
-        existingBtn.addEventListener('click', () => toggleReaction(msgId, chosen, existingBtn));
-        reactionsContainer.insertBefore(existingBtn, addRxBtn);
+        container.insertBefore(existingBtn, addRxBtn);
       }
       toggleReaction(msgId, chosen, existingBtn);
-    });
-
-    messagesList.appendChild(row);
-    scrollToBottom();
-  }
+    }
+  });
 
   function toggleReaction(msgId, emoji, btn) {
     if (!reactionMap.has(msgId)) {
@@ -258,14 +282,15 @@
     scrollToBottom();
   }
 
-  // Update active users in header and sidebar
+  // Update active users in header and sidebar (batched via DocumentFragment)
   function updateUsers(users) {
     const count = users.length;
     onlineCount.textContent = count;
     sidebarOnlineCount.textContent = count;
-    usersList.innerHTML = '';
 
-    users.forEach(username => {
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < count; i++) {
+      const username = users[i];
       const isSelf = username === currentUser;
       const node = document.createElement('div');
       node.className = `user-node ${isSelf ? 'is-self' : ''}`;
@@ -273,8 +298,9 @@
         <span class="user-presence-dot"></span>
         <span class="user-node-handle">${escapeHTML(username)}${isSelf ? ' (you)' : ''}</span>
       `;
-      usersList.appendChild(node);
-    });
+      frag.appendChild(node);
+    }
+    usersList.replaceChildren(frag);
   }
 
   // Show temporary skeleton rows while loading initial history
@@ -296,13 +322,18 @@
   }
 
   // Initialize Socket.io connection
-  function initSocket(username, token) {
+  function initSocket(username, token, isFormSubmit = false) {
     if (socket) {
       socket.disconnect();
     }
 
-    renderSkeletons();
-    socket = io();
+    if (authModal.classList.contains('hidden')) {
+      renderSkeletons();
+    }
+    socket = io({
+      transports: ['websocket', 'polling'],
+      tryAllTransports: true
+    });
 
     socket.on('connect', () => {
       connIndicator.className = 'status-indicator live';
@@ -310,7 +341,20 @@
       socket.emit('auth:login', { username, token });
     });
 
+    socket.on('connect_error', () => {
+      if (isFormSubmit && !authModal.classList.contains('hidden')) {
+        claimBtn.disabled = false;
+        claimBtn.querySelector('span').textContent = 'Join';
+        showError('Connection error. Server may be starting.');
+        socket.disconnect();
+      }
+    });
+
     socket.on('auth:success', (data) => {
+      isFormSubmit = false;
+      claimBtn.disabled = false;
+      claimBtn.querySelector('span').textContent = 'Join';
+
       currentUser = data.username;
       currentToken = data.token;
       localStorage.setItem('orbit_chat_username', currentUser);
@@ -322,18 +366,23 @@
       authModal.classList.add('hidden');
       app.classList.remove('hidden');
 
-      // Populate recent messages
-      messagesList.innerHTML = '';
+      // Populate recent messages in a single DocumentFragment (zero layout thrashing)
+      pendingRows.clear();
       lastMessageSender = null;
       lastMessageTime = 0;
       lastMessageDateStr = '';
 
       if (data.recentMessages && data.recentMessages.length > 0) {
-        data.recentMessages.forEach(msg => {
-          appendMessage(msg, msg.username === currentUser);
-        });
+        const frag = document.createDocumentFragment();
+        const msgs = data.recentMessages;
+        for (let i = 0; i < msgs.length; i++) {
+          const msg = msgs[i];
+          appendMessage(msg, msg.username === currentUser, frag, false);
+        }
+        messagesList.replaceChildren(frag);
         emptyState.classList.add('hidden');
       } else {
+        messagesList.replaceChildren();
         emptyState.classList.remove('hidden');
       }
 
@@ -346,14 +395,39 @@
     });
 
     socket.on('auth:error', (data) => {
-      showError(data.error || 'Authentication rejected.');
+      claimBtn.disabled = false;
+      claimBtn.querySelector('span').textContent = 'Join';
+      const errMsg = data.error || 'Authentication rejected.';
+      showError(errMsg);
+      if (errMsg.toLowerCase().includes('private key')) {
+        keyInputContainer.classList.remove('collapsed');
+        privateKeyInput.focus();
+      }
       authModal.classList.remove('hidden');
       app.classList.add('hidden');
+      if (isFormSubmit) {
+        isFormSubmit = false;
+        socket.disconnect();
+      }
     });
 
     socket.on('chat:message', (msg) => {
+      if (msg.clientMsgId && pendingRows.has(msg.clientMsgId)) {
+        const pendingRow = pendingRows.get(msg.clientMsgId);
+        pendingRows.delete(msg.clientMsgId);
+        const realId = String(msg.id);
+        const timeStr = formatTime(msg.timestamp);
+        pendingRow.setAttribute('data-id', realId);
+        pendingRow.setAttribute('data-time', timeStr);
+        const tsEl = pendingRow.querySelector('.log-timestamp');
+        if (tsEl) tsEl.textContent = timeStr;
+        const rxEl = pendingRow.querySelector('.log-reactions');
+        if (rxEl) rxEl.setAttribute('data-msg-id', realId);
+        return;
+      }
+
       const isOwn = msg.username === currentUser;
-      appendMessage(msg, isOwn);
+      appendMessage(msg, isOwn, messagesList, true);
       if (!isOwn) {
         playBeep();
       }
@@ -440,47 +514,27 @@
     claimBtn.disabled = true;
     claimBtn.querySelector('span').textContent = 'Connecting...';
 
-    // Verify through REST endpoint
-    fetch('/api/auth', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: handle,
-        token: key || null
-      })
-    })
-    .then(r => r.json())
-    .then(res => {
-      claimBtn.disabled = false;
-      claimBtn.querySelector('span').textContent = 'Join';
-
-      if (!res.success) {
-        showError(res.error || 'Claim rejected.');
-        // Auto-reveal private key field if username is taken
-        if (res.error && res.error.toLowerCase().includes('private key')) {
-          keyInputContainer.classList.remove('collapsed');
-          privateKeyInput.focus();
-        }
-        return;
-      }
-
-      initSocket(res.username, res.token);
-    })
-    .catch(() => {
-      claimBtn.disabled = false;
-      claimBtn.querySelector('span').textContent = 'Join';
-      showError('Connection error. Server may be starting.');
-    });
+    // Authenticate directly over Socket.io (avoids redundant REST + DB roundtrip)
+    initSocket(handle, key || null, true);
   });
 
   // Auto-grow textarea & Enter-to-send
   messageInput.addEventListener('input', () => {
-    messageInput.style.height = 'auto';
-    messageInput.style.height = Math.min(messageInput.scrollHeight, 130) + 'px';
+    const val = messageInput.value;
+    const len = val.length;
+    if (len === 0) {
+      if (messageInput.style.height && messageInput.style.height !== 'auto') {
+        messageInput.style.height = 'auto';
+      }
+    } else if (len < lastMsgValueLen || val.indexOf('\n') !== -1 || messageInput.scrollHeight > messageInput.clientHeight) {
+      messageInput.style.height = 'auto';
+      messageInput.style.height = Math.min(messageInput.scrollHeight, 130) + 'px';
+    }
+    lastMsgValueLen = len;
 
     // Broadcast typing state
     if (!socket) return;
-    if (!isCurrentlyTyping && messageInput.value.trim().length > 0) {
+    if (!isCurrentlyTyping && val.trim().length > 0) {
       isCurrentlyTyping = true;
       socket.emit('typing:start');
     }
@@ -505,9 +559,22 @@
     const text = messageInput.value.trim();
     if (!text || !socket) return;
 
-    socket.emit('chat:send', { text });
+    const clientMsgId = 'c_' + (++clientMsgSeq);
+    const optimisticMsg = {
+      id: clientMsgId,
+      username: currentUser,
+      text,
+      timestamp: Date.now()
+    };
+    const row = appendMessage(optimisticMsg, true, messagesList, true);
+    pendingRows.set(clientMsgId, row);
+
+    socket.emit('chat:send', { text, clientMsgId });
     messageInput.value = '';
-    messageInput.style.height = 'auto';
+    lastMsgValueLen = 0;
+    if (messageInput.style.height && messageInput.style.height !== 'auto') {
+      messageInput.style.height = 'auto';
+    }
 
     if (isCurrentlyTyping) {
       isCurrentlyTyping = false;
@@ -524,11 +591,11 @@
   });
 
   messagesContainer.addEventListener('scroll', () => {
-    if (isUserNearBottom()) {
+    if (unreadCount > 0 && isUserNearBottom()) {
       unreadCount = 0;
       scrollBottomPill.classList.add('hidden');
     }
-  });
+  }, { passive: true });
 
   // Audio Toggle
   toggleSoundBtn.addEventListener('click', () => {
