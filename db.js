@@ -8,6 +8,7 @@ const supabaseKey = process.env.SUPABASE_KEY || process.env.SUPABASE_ANON_KEY;
 let supabase = null;
 let sqliteDb = null;
 let stmtGetUser, stmtInsertUser, stmtInsertMsg, stmtGetRecentMsgs;
+let stmtCheckRx, stmtAddRx, stmtDelRx, stmtGetMsgRx;
 
 const MAX_USER_CACHE = 5000;
 const MAX_CACHED_MESSAGES = 100;
@@ -50,15 +51,44 @@ if (supabaseUrl && supabaseKey) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL,
       text TEXT NOT NULL,
-      timestamp INTEGER NOT NULL
+      timestamp INTEGER NOT NULL,
+      reply_to_id INTEGER,
+      reply_to_username TEXT,
+      reply_to_text TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS reactions (
+      message_id INTEGER NOT NULL,
+      username TEXT NOT NULL,
+      emoji TEXT NOT NULL,
+      PRIMARY KEY (message_id, username, emoji)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_reactions_message_id ON reactions(message_id);
   `);
+
+  // Safe migration for existing SQLite databases created before replies
+  const msgCols = sqliteDb.prepare('PRAGMA table_info(messages)').all();
+  const colNames = new Set(msgCols.map(c => c.name));
+  if (!colNames.has('reply_to_id')) {
+    sqliteDb.exec('ALTER TABLE messages ADD COLUMN reply_to_id INTEGER');
+  }
+  if (!colNames.has('reply_to_username')) {
+    sqliteDb.exec('ALTER TABLE messages ADD COLUMN reply_to_username TEXT');
+  }
+  if (!colNames.has('reply_to_text')) {
+    sqliteDb.exec('ALTER TABLE messages ADD COLUMN reply_to_text TEXT');
+  }
 
   // Prepared statements
   stmtGetUser = sqliteDb.prepare('SELECT username, secret_token, created_at FROM users WHERE username = ?');
   stmtInsertUser = sqliteDb.prepare('INSERT INTO users (username, secret_token, created_at) VALUES (?, ?, ?)');
-  stmtInsertMsg = sqliteDb.prepare('INSERT INTO messages (username, text, timestamp) VALUES (?, ?, ?)');
-  stmtGetRecentMsgs = sqliteDb.prepare('SELECT id, username, text, timestamp FROM messages ORDER BY id DESC LIMIT ?');
+  stmtInsertMsg = sqliteDb.prepare('INSERT INTO messages (username, text, timestamp, reply_to_id, reply_to_username, reply_to_text) VALUES (?, ?, ?, ?, ?, ?)');
+  stmtGetRecentMsgs = sqliteDb.prepare('SELECT id, username, text, timestamp, reply_to_id, reply_to_username, reply_to_text FROM messages ORDER BY id DESC LIMIT ?');
+  stmtCheckRx = sqliteDb.prepare('SELECT 1 FROM reactions WHERE message_id = ? AND username = ? AND emoji = ?');
+  stmtAddRx = sqliteDb.prepare('INSERT OR IGNORE INTO reactions (message_id, username, emoji) VALUES (?, ?, ?)');
+  stmtDelRx = sqliteDb.prepare('DELETE FROM reactions WHERE message_id = ? AND username = ? AND emoji = ?');
+  stmtGetMsgRx = sqliteDb.prepare('SELECT username, emoji FROM reactions WHERE message_id = ?');
 }
 
 /**
@@ -183,22 +213,74 @@ async function claimOrAuthenticateUser(username, providedSecret = null) {
   };
 }
 
+function normalizeReplyTo(replyTo) {
+  if (!replyTo || typeof replyTo !== 'object') return null;
+  const replyUser = typeof replyTo.username === 'string' ? replyTo.username.trim().slice(0, 20) : '';
+  const replyText = typeof replyTo.text === 'string' ? replyTo.text.trim().slice(0, 200) : '';
+  const rawId = Number(replyTo.id);
+  const replyId = Number.isInteger(rawId) && rawId > 0 ? rawId : null;
+  if (!replyUser && !replyText && !replyId) return null;
+  return {
+    id: replyId,
+    username: replyUser || 'unknown',
+    text: replyText
+  };
+}
+
+function buildReactionMapFromRows(rows) {
+  const byMsg = new Map();
+  for (const r of rows) {
+    const mid = Number(r.message_id);
+    if (!byMsg.has(mid)) byMsg.set(mid, {});
+    const rx = byMsg.get(mid);
+    if (!rx[r.emoji]) rx[r.emoji] = [];
+    rx[r.emoji].push(r.username);
+  }
+  return byMsg;
+}
+
+function formatMessageRow(r, reactionsObj) {
+  const replyTo = (r.reply_to_id || r.reply_to_username || r.reply_to_text)
+    ? {
+        id: r.reply_to_id ? Number(r.reply_to_id) : null,
+        username: r.reply_to_username || 'unknown',
+        text: r.reply_to_text || ''
+      }
+    : null;
+  return {
+    id: Number(r.id),
+    username: r.username,
+    text: r.text,
+    timestamp: Number(r.timestamp),
+    replyTo,
+    reactions: reactionsObj || {}
+  };
+}
+
 /**
- * Saves a message to the database.
+ * Saves a message to the database (with optional replyTo metadata).
  */
-async function saveMessage(username, text) {
+async function saveMessage(username, text, replyTo = null) {
   if (!username || typeof text !== 'string') return null;
   const cleanText = text.trim();
   if (!cleanText || cleanText.length > 1000) return null;
 
+  const cleanReply = normalizeReplyTo(replyTo);
   const now = Date.now();
   let saved = null;
 
   if (supabase) {
     const { data, error } = await supabase
       .from('orbit_messages')
-      .insert({ username, text: cleanText, timestamp: now })
-      .select('id, username, text, timestamp')
+      .insert({
+        username,
+        text: cleanText,
+        timestamp: now,
+        reply_to_id: cleanReply ? cleanReply.id : null,
+        reply_to_username: cleanReply ? cleanReply.username : null,
+        reply_to_text: cleanReply ? cleanReply.text : null
+      })
+      .select('id, username, text, timestamp, reply_to_id, reply_to_username, reply_to_text')
       .single();
 
     if (error) {
@@ -206,19 +288,23 @@ async function saveMessage(username, text) {
       return null;
     }
 
-    saved = {
-      id: Number(data.id),
-      username: data.username,
-      text: data.text,
-      timestamp: Number(data.timestamp)
-    };
+    saved = formatMessageRow(data, {});
   } else {
-    const result = stmtInsertMsg.run(username, cleanText, now);
+    const result = stmtInsertMsg.run(
+      username,
+      cleanText,
+      now,
+      cleanReply ? cleanReply.id : null,
+      cleanReply ? cleanReply.username : null,
+      cleanReply ? cleanReply.text : null
+    );
     saved = {
       id: Number(result.lastInsertRowid),
       username,
       text: cleanText,
-      timestamp: now
+      timestamp: now,
+      replyTo: cleanReply,
+      reactions: {}
     };
   }
 
@@ -233,7 +319,102 @@ async function saveMessage(username, text) {
 }
 
 /**
- * Gets the most recent messages (chronological order).
+ * Toggles an emoji reaction for a user on a message and returns updated reactions for that message.
+ */
+async function toggleReaction(messageId, username, emoji) {
+  const mid = Number(messageId);
+  if (!Number.isInteger(mid) || mid <= 0 || !username || typeof emoji !== 'string') {
+    return null;
+  }
+  const cleanEmoji = emoji.trim();
+  if (!cleanEmoji || cleanEmoji.length > 16) return null;
+
+  let reacted = false;
+  let reactions = {};
+
+  if (supabase) {
+    const { data: existing, error: checkErr } = await supabase
+      .from('orbit_reactions')
+      .select('emoji')
+      .eq('message_id', mid)
+      .eq('username', username)
+      .eq('emoji', cleanEmoji)
+      .maybeSingle();
+
+    if (checkErr) {
+      console.error('Supabase reaction check error:', checkErr);
+      return null;
+    }
+
+    if (existing) {
+      const { error: delErr } = await supabase
+        .from('orbit_reactions')
+        .delete()
+        .eq('message_id', mid)
+        .eq('username', username)
+        .eq('emoji', cleanEmoji);
+      if (delErr) {
+        console.error('Supabase reaction delete error:', delErr);
+        return null;
+      }
+      reacted = false;
+    } else {
+      const { error: insErr } = await supabase
+        .from('orbit_reactions')
+        .insert({ message_id: mid, username, emoji: cleanEmoji });
+      if (insErr && insErr.code !== '23505') {
+        console.error('Supabase reaction insert error:', insErr);
+        return null;
+      }
+      reacted = true;
+    }
+
+    const { data: allRows, error: listErr } = await supabase
+      .from('orbit_reactions')
+      .select('username, emoji')
+      .eq('message_id', mid);
+
+    if (!listErr && allRows) {
+      for (const r of allRows) {
+        if (!reactions[r.emoji]) reactions[r.emoji] = [];
+        reactions[r.emoji].push(r.username);
+      }
+    }
+  } else {
+    const exists = stmtCheckRx.get(mid, username, cleanEmoji);
+    if (exists) {
+      stmtDelRx.run(mid, username, cleanEmoji);
+      reacted = false;
+    } else {
+      stmtAddRx.run(mid, username, cleanEmoji);
+      reacted = true;
+    }
+
+    const rows = stmtGetMsgRx.all(mid);
+    for (const r of rows) {
+      if (!reactions[r.emoji]) reactions[r.emoji] = [];
+      reactions[r.emoji].push(r.username);
+    }
+  }
+
+  if (recentMessagesCache !== null) {
+    const cachedMsg = recentMessagesCache.find(m => m.id === mid);
+    if (cachedMsg) {
+      cachedMsg.reactions = reactions;
+    }
+  }
+
+  return {
+    messageId: mid,
+    emoji: cleanEmoji,
+    username,
+    reacted,
+    reactions
+  };
+}
+
+/**
+ * Gets the most recent messages (chronological order) with reactions and reply metadata.
  */
 async function getRecentMessages(limit = 100) {
   const safeLimit = Math.max(1, Math.min(Number(limit) || 100, 1000));
@@ -250,7 +431,7 @@ async function getRecentMessages(limit = 100) {
   if (supabase) {
     const { data, error } = await supabase
       .from('orbit_messages')
-      .select('id, username, text, timestamp')
+      .select('id, username, text, timestamp, reply_to_id, reply_to_username, reply_to_text')
       .order('id', { ascending: false })
       .limit(fetchLimit);
 
@@ -259,20 +440,33 @@ async function getRecentMessages(limit = 100) {
       return [];
     }
 
-    messages = (data || []).reverse().map(r => ({
-      id: Number(r.id),
-      username: r.username,
-      text: r.text,
-      timestamp: Number(r.timestamp)
-    }));
+    const rawRows = (data || []).reverse();
+    const ids = rawRows.map(r => Number(r.id));
+    let rxByMsg = new Map();
+    if (ids.length > 0) {
+      const { data: rxData, error: rxErr } = await supabase
+        .from('orbit_reactions')
+        .select('message_id, username, emoji')
+        .in('message_id', ids);
+      if (!rxErr && rxData) {
+        rxByMsg = buildReactionMapFromRows(rxData);
+      }
+    }
+
+    messages = rawRows.map(r => formatMessageRow(r, rxByMsg.get(Number(r.id))));
   } else {
-    const rows = stmtGetRecentMsgs.all(fetchLimit);
-    messages = rows.reverse().map(r => ({
-      id: r.id,
-      username: r.username,
-      text: r.text,
-      timestamp: r.timestamp
-    }));
+    const rows = stmtGetRecentMsgs.all(fetchLimit).reverse();
+    const ids = rows.map(r => Number(r.id));
+    let rxByMsg = new Map();
+    if (ids.length > 0) {
+      const placeholders = ids.map(() => '?').join(',');
+      const rxRows = sqliteDb
+        .prepare(`SELECT message_id, username, emoji FROM reactions WHERE message_id IN (${placeholders})`)
+        .all(...ids);
+      rxByMsg = buildReactionMapFromRows(rxRows);
+    }
+
+    messages = rows.map(r => formatMessageRow(r, rxByMsg.get(Number(r.id))));
   }
 
   if (!process.env.VERCEL && safeLimit <= MAX_CACHED_MESSAGES) {
@@ -286,5 +480,6 @@ async function getRecentMessages(limit = 100) {
 module.exports = {
   claimOrAuthenticateUser,
   saveMessage,
+  toggleReaction,
   getRecentMessages
 };

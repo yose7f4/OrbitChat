@@ -5,7 +5,7 @@ const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 const express = require('express');
 const { Server } = require('socket.io');
-const { claimOrAuthenticateUser, saveMessage, getRecentMessages } = require('./db');
+const { claimOrAuthenticateUser, saveMessage, toggleReaction, getRecentMessages } = require('./db');
 
 const app = express();
 const server = http.createServer(app);
@@ -145,19 +145,32 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Handle incoming message
+  // Handle incoming message (with optional replyTo)
   socket.on('chat:send', async (payload) => {
     if (!currentUser) {
       return socket.emit('chat:error', { error: 'You are not logged in.' });
     }
 
-    const { text, clientMsgId } = payload || {};
-    const savedMsg = await saveMessage(currentUser, text);
+    const { text, clientMsgId, replyTo } = payload || {};
+    const savedMsg = await saveMessage(currentUser, text, replyTo);
     if (savedMsg) {
       if (typeof clientMsgId === 'string' && clientMsgId.length > 0 && clientMsgId.length <= 64) {
         savedMsg.clientMsgId = clientMsgId;
       }
       io.emit('chat:message', savedMsg);
+    }
+  });
+
+  // Handle emoji reaction toggle
+  socket.on('reaction:toggle', async (payload) => {
+    if (!currentUser) return;
+    const { messageId, emoji } = payload || {};
+    const res = await toggleReaction(messageId, currentUser, emoji);
+    if (res) {
+      io.emit('reaction:update', {
+        messageId: res.messageId,
+        reactions: res.reactions
+      });
     }
   });
 

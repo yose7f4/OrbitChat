@@ -1,5 +1,5 @@
 const assert = require('node:assert');
-const { claimOrAuthenticateUser, saveMessage, getRecentMessages } = require('./db');
+const { claimOrAuthenticateUser, saveMessage, toggleReaction, getRecentMessages } = require('./db');
 
 async function runTests() {
   console.log('--- RUNNING AUTOMATED UNIT TESTS ---');
@@ -69,7 +69,35 @@ async function runTests() {
   assert.ok(found, 'Saved message should be in recent messages');
   console.log('✓ Message persistence: PASSED');
 
-  console.log('\nALL 9 UNIT TESTS PASSED SUCCESSFULLY! ✓✓✓');
+  // Test 10: Save and retrieve reply message
+  const replyMsg = await saveMessage(u1, 'Replying to hello!', {
+    id: msg1.id,
+    username: msg1.username,
+    text: msg1.text
+  });
+  assert.ok(replyMsg && replyMsg.replyTo, 'Reply message should preserve replyTo');
+  assert.strictEqual(replyMsg.replyTo.id, msg1.id);
+  assert.strictEqual(replyMsg.replyTo.username, msg1.username);
+  assert.strictEqual(replyMsg.replyTo.text, msg1.text);
+  const recentAfterReply = await getRecentMessages(10);
+  const foundReply = recentAfterReply.find(m => m.id === replyMsg.id);
+  assert.ok(foundReply && foundReply.replyTo && foundReply.replyTo.id === msg1.id, 'Reply should persist across fetch');
+  console.log('✓ Reply persistence: PASSED');
+
+  // Test 11: Toggle emoji reaction on & off
+  const rxAdd = await toggleReaction(msg1.id, u1, '🚀');
+  assert.strictEqual(rxAdd.reacted, true);
+  assert.deepStrictEqual(rxAdd.reactions['🚀'], [u1]);
+  const recentWithRx = await getRecentMessages(10);
+  const msgWithRx = recentWithRx.find(m => m.id === msg1.id);
+  assert.deepStrictEqual(msgWithRx.reactions['🚀'], [u1]);
+
+  const rxRemove = await toggleReaction(msg1.id, u1, '🚀');
+  assert.strictEqual(rxRemove.reacted, false);
+  assert.strictEqual(rxRemove.reactions['🚀'], undefined);
+  console.log('✓ Emoji reaction persistence & toggle: PASSED');
+
+  console.log('\nALL 11 UNIT TESTS PASSED SUCCESSFULLY! ✓✓✓');
 }
 
 runTests().catch(err => {

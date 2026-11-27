@@ -183,6 +183,20 @@
 
         <!-- COMPOSER -->
         <footer class="composer-dock">
+          <div id="reply-preview-bar" class="reply-preview-bar hidden">
+            <div class="reply-preview-content">
+              <svg class="reply-preview-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M6.5 4L2.5 8l4 4M2.5 8h7a4 4 0 014 4"/>
+              </svg>
+              <span class="reply-preview-label font-mono">Replying to <strong id="reply-preview-user">@user</strong></span>
+              <span class="reply-preview-text" id="reply-preview-text"></span>
+            </div>
+            <button type="button" id="cancel-reply-btn" class="btn-icon-subtle" title="Cancel reply (Esc)" aria-label="Cancel reply">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M4 4l8 8M12 4L4 12"/>
+              </svg>
+            </button>
+          </div>
           <form id="chat-form" class="composer-form" onsubmit="return false;">
             <div class="composer-input-row">
               <textarea 
@@ -193,6 +207,14 @@
                 autocomplete="off"
                 spellcheck="true"
               ></textarea>
+              <button type="button" id="composer-emoji-btn" class="btn-composer-emoji" title="Insert emoji" aria-label="Insert emoji">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <circle cx="8" cy="8" r="6"/>
+                  <circle cx="6" cy="6.8" r="0.6" fill="currentColor"/>
+                  <circle cx="10" cy="6.8" r="0.6" fill="currentColor"/>
+                  <path d="M5.5 9.8a3 3 0 005 0"/>
+                </svg>
+              </button>
               <button type="submit" id="send-btn" class="btn-send" title="Send message (Enter)" aria-label="Send">
                 <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75">
                   <path d="M13.5 2.5l-11 5.5 4.5 1.5 1.5 4.5 5-11.5z"/>
@@ -260,6 +282,9 @@
       </div>
     </div>
   </div>
+
+  <!-- SHARED EMOJI PICKER POPOVER -->
+  <div id="emoji-picker-popover" class="emoji-popover hidden" role="dialog" aria-label="Emoji picker"></div>
 
   <!-- Socket.io client & main application script (prioritized before WebGL init) -->
   <script src="/socket.io/socket.io.js" defer></script>

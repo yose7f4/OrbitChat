@@ -543,6 +543,92 @@ input, textarea, button {
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
 }
 
+.log-row.is-highlighted {
+  background-color: rgba(198, 255, 61, 0.08);
+  border-color: rgba(198, 255, 61, 0.35);
+}
+
+/* Hover Reply Action Button */
+.btn-reply {
+  position: absolute;
+  top: 0.3rem;
+  right: 0.5rem;
+  opacity: 0;
+  background: var(--raised);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  width: 24px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 120ms, color 120ms, border-color 120ms, background-color 120ms;
+}
+
+.log-row:hover .btn-reply,
+.log-row:focus-within .btn-reply {
+  opacity: 1;
+}
+
+.btn-reply:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+@media (hover: none) {
+  .btn-reply {
+    opacity: 0.65;
+  }
+}
+
+/* Quoted Reply Reference inside a message row */
+.log-reply-ref {
+  margin-left: 26px;
+  margin-bottom: 0.25rem;
+  padding: 0.2rem 0.55rem;
+  border-left: 2px solid var(--border-strong);
+  background: rgba(11, 11, 13, 0.58);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  width: fit-content;
+  max-width: calc(100% - 56px);
+  overflow: hidden;
+  transition: background-color 120ms, border-color 120ms;
+}
+
+.log-reply-ref:hover {
+  background: rgba(17, 17, 20, 0.8);
+  border-left-color: var(--accent);
+}
+
+.log-reply-arrow {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.log-reply-user {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.log-reply-snippet {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Own Message: 2px accent edge on the left, NOT right alignment */
 .log-row.is-own {
   border-left: 2px solid var(--accent);
@@ -751,6 +837,130 @@ input, textarea, button {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   padding: 0.65rem 1rem max(0.65rem, env(safe-area-inset-bottom)) 1rem;
   flex-shrink: 0;
+}
+
+/* Composer Reply Preview Bar */
+.reply-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--radius-xs) var(--radius-sm) var(--radius-sm) var(--radius-xs);
+  padding: 0.35rem 0.5rem 0.35rem 0.65rem;
+  margin-bottom: 0.45rem;
+  font-size: 11.5px;
+  animation: fadeIn 120ms ease-out;
+}
+
+.reply-preview-content {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.reply-preview-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.reply-preview-label {
+  color: var(--text-secondary);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.reply-preview-label strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.reply-preview-text {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.btn-icon-subtle {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0.2rem;
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: color 120ms, background-color 120ms;
+}
+
+.btn-icon-subtle:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.btn-composer-emoji {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 120ms, background-color 120ms, border-color 120ms;
+}
+
+.btn-composer-emoji:hover {
+  color: var(--text);
+  background: var(--hover);
+  border-color: var(--border);
+}
+
+/* Shared Emoji Picker Popover */
+.emoji-popover {
+  position: fixed;
+  z-index: 550;
+  background: rgba(18, 18, 22, 0.96);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 0.45rem;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.75);
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 0.25rem;
+  animation: scaleUp 110ms ease-out;
+}
+
+.emoji-opt {
+  width: 28px;
+  height: 28px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 100ms, border-color 100ms, transform 80ms;
+}
+
+.emoji-opt:hover {
+  background: var(--hover);
+  border-color: var(--border-strong);
+  transform: scale(1.08);
 }
 
 .composer-form {

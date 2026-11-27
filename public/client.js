@@ -30,6 +30,12 @@
 
   const chatForm = document.getElementById('chat-form');
   const messageInput = document.getElementById('message-input');
+  const composerEmojiBtn = document.getElementById('composer-emoji-btn');
+  const emojiPopover = document.getElementById('emoji-picker-popover');
+  const replyPreviewBar = document.getElementById('reply-preview-bar');
+  const replyPreviewUser = document.getElementById('reply-preview-user');
+  const replyPreviewText = document.getElementById('reply-preview-text');
+  const cancelReplyBtn = document.getElementById('cancel-reply-btn');
   const currentUsernameBadge = document.getElementById('current-username-badge');
   const typingIndicator = document.getElementById('typing-indicator');
   const typingText = document.getElementById('typing-text');
@@ -65,10 +71,132 @@
   let lastMsgValueLen = 0;
   let sharedAudioCtx = null;
 
-  // Local reaction storage: messageId -> Map<emoji, Set<username>>
+  // Local reaction storage: messageId -> Record<emoji, string[]>
   const reactionMap = new Map();
   // Optimistic pending messages: clientMsgId -> row Element
   const pendingRows = new Map();
+  // Active reply state: { id, username, text } | null
+  let activeReply = null;
+  // Active emoji picker context: { mode: 'reaction' | 'composer', msgId?: string, anchor: HTMLElement } | null
+  let emojiPickerCtx = null;
+
+  const PRESET_REACTIONS = ['👍', '⚡'];
+  const EMOJI_PALETTE = [
+    '👍', '⚡', '❤️', '🔥', '👀', '😂',
+    '🎉', '🚀', '💯', '👏', '🤔', '😎',
+    '💀', '✨', '🙏', '✅', '🫡', '🫶'
+  ];
+
+  // Populate shared emoji picker once
+  emojiPopover.innerHTML = EMOJI_PALETTE
+    .map((em) => `<button type="button" class="emoji-opt" data-emoji="${em}" title="${em}">${em}</button>`)
+    .join('');
+
+  function openEmojiPicker(anchorEl, mode, msgId = null) {
+    if (emojiPickerCtx && emojiPickerCtx.anchor === anchorEl && !emojiPopover.classList.contains('hidden')) {
+      closeEmojiPicker();
+      return;
+    }
+    emojiPickerCtx = { anchor: anchorEl, mode, msgId };
+    emojiPopover.classList.remove('hidden');
+
+    const rect = anchorEl.getBoundingClientRect();
+    const popRect = emojiPopover.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = rect.left;
+    if (mode === 'composer') {
+      left = rect.right - popRect.width;
+    }
+    left = Math.max(8, Math.min(vw - popRect.width - 8, left));
+
+    let top = rect.top - popRect.height - 6;
+    if (top < 8) {
+      top = Math.min(vh - popRect.height - 8, rect.bottom + 6);
+    }
+
+    emojiPopover.style.left = `${Math.round(left)}px`;
+    emojiPopover.style.top = `${Math.round(top)}px`;
+  }
+
+  function closeEmojiPicker() {
+    emojiPopover.classList.add('hidden');
+    emojiPickerCtx = null;
+  }
+
+  emojiPopover.addEventListener('click', (e) => {
+    const opt = e.target.closest('.emoji-opt');
+    if (!opt || !emojiPickerCtx) return;
+    const emoji = opt.getAttribute('data-emoji');
+    if (emojiPickerCtx.mode === 'reaction' && emojiPickerCtx.msgId) {
+      toggleReaction(emojiPickerCtx.msgId, emoji);
+      closeEmojiPicker();
+    } else if (emojiPickerCtx.mode === 'composer') {
+      insertEmojiAtCursor(emoji);
+      closeEmojiPicker();
+    }
+  });
+
+  function insertEmojiAtCursor(emoji) {
+    const start = messageInput.selectionStart ?? messageInput.value.length;
+    const end = messageInput.selectionEnd ?? messageInput.value.length;
+    const val = messageInput.value;
+    if (val.length - (end - start) + emoji.length > 1000) return;
+    messageInput.value = val.slice(0, start) + emoji + val.slice(end);
+    const nextPos = start + emoji.length;
+    messageInput.focus();
+    messageInput.setSelectionRange(nextPos, nextPos);
+    messageInput.dispatchEvent(new Event('input'));
+  }
+
+  function setReplyTarget(replyObj) {
+    activeReply = {
+      id: replyObj.id,
+      username: replyObj.username,
+      text: replyObj.text.slice(0, 200)
+    };
+    replyPreviewUser.textContent = `@${activeReply.username}`;
+    replyPreviewText.textContent = activeReply.text;
+    replyPreviewBar.classList.remove('hidden');
+    messageInput.focus();
+  }
+
+  function clearReplyTarget() {
+    activeReply = null;
+    replyPreviewBar.classList.add('hidden');
+    replyPreviewUser.textContent = '@user';
+    replyPreviewText.textContent = '';
+  }
+
+  cancelReplyBtn.addEventListener('click', () => {
+    clearReplyTarget();
+    messageInput.focus();
+  });
+
+  composerEmojiBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openEmojiPicker(composerEmojiBtn, 'composer');
+  });
+
+  document.addEventListener('click', (e) => {
+    if (emojiPopover.classList.contains('hidden')) return;
+    if (!emojiPopover.contains(e.target) && !e.target.closest('.btn-add-rx') && !e.target.closest('#composer-emoji-btn')) {
+      closeEmojiPicker();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!emojiPopover.classList.contains('hidden')) {
+        closeEmojiPicker();
+        return;
+      }
+      if (activeReply) {
+        clearReplyTarget();
+      }
+    }
+  });
 
   // Subtle, desaturated border/tint variation for square monogram tiles (NO rainbow)
   const TILE_TINTS = [
@@ -167,6 +295,35 @@
     }
   }
 
+  function buildReactionsHTML(reactionsObj = {}) {
+    const emojis = [...PRESET_REACTIONS];
+    for (const em of Object.keys(reactionsObj)) {
+      if (!emojis.includes(em) && Array.isArray(reactionsObj[em]) && reactionsObj[em].length > 0) {
+        emojis.push(em);
+      }
+    }
+
+    const pills = emojis.map((em) => {
+      const users = Array.isArray(reactionsObj[em]) ? reactionsObj[em] : [];
+      const count = users.length;
+      const hasReacted = currentUser && users.includes(currentUser);
+      const safeEm = escapeHTML(em);
+      const title = count > 0 ? `${safeEm} ${escapeHTML(users.join(', '))}` : `React ${safeEm}`;
+      return `<button type="button" class="rx-pill${hasReacted ? ' reacted' : ''}" data-emoji="${safeEm}" title="${title}">${safeEm} <span class="rx-count">${count}</span></button>`;
+    }).join('');
+
+    return `${pills}<button type="button" class="btn-add-rx font-mono" title="Add reaction">+</button>`;
+  }
+
+  function updateRowReactions(msgId, reactionsObj) {
+    const key = String(msgId);
+    reactionMap.set(key, reactionsObj || {});
+    const container = messagesList.querySelector(`.log-reactions[data-msg-id="${CSS.escape(key)}"]`);
+    if (container) {
+      container.innerHTML = buildReactionsHTML(reactionsObj);
+    }
+  }
+
   // Render a chat message log entry
   function appendMessage(msg, isOwn = false, target = messagesList, animate = true) {
     if (target === messagesList) {
@@ -175,7 +332,8 @@
     checkDateDivider(msg.timestamp, target);
 
     const now = msg.timestamp;
-    const isConsecutive = (lastMessageSender === msg.username) && (now - lastMessageTime < 120000); // 2 minutes
+    const hasReply = !!(msg.replyTo && (msg.replyTo.username || msg.replyTo.text));
+    const isConsecutive = !hasReply && (lastMessageSender === msg.username) && (now - lastMessageTime < 120000); // 2 minutes
     lastMessageSender = msg.username;
     lastMessageTime = now;
 
@@ -185,13 +343,37 @@
     const timeStr = formatTime(now);
     row.setAttribute('data-id', msgId);
     row.setAttribute('data-time', timeStr);
+    row.setAttribute('data-username', msg.username);
 
     const tileStyle = getMonogramStyle(msg.username);
     const initial = escapeHTML(getFirstChar(msg.username));
     const safeUser = escapeHTML(msg.username);
     const safeText = escapeHTML(msg.text);
+    const reactionsObj = msg.reactions || {};
+    reactionMap.set(msgId, reactionsObj);
+
+    let replyHTML = '';
+    if (hasReply) {
+      const rId = msg.replyTo.id ? String(msg.replyTo.id) : '';
+      const rUser = escapeHTML(msg.replyTo.username || 'unknown');
+      const rSnippet = escapeHTML(msg.replyTo.text || '');
+      replyHTML = `
+        <div class="log-reply-ref" data-reply-id="${escapeHTML(rId)}" title="Jump to original message">
+          <svg class="log-reply-arrow" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M6.5 4L2.5 8l4 4M2.5 8h7a4 4 0 014 4"/>
+          </svg>
+          <span class="log-reply-user">@${rUser}</span>
+          <span class="log-reply-snippet">${rSnippet}</span>
+        </div>
+      `;
+    }
 
     row.innerHTML = `
+      <button type="button" class="btn-reply" title="Reply to ${safeUser}" aria-label="Reply">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M6.5 4L2.5 8l4 4M2.5 8h7a4 4 0 014 4"/>
+        </svg>
+      </button>
       <div class="log-meta-line">
         <span class="monogram-tile" style="background-color: ${tileStyle.bg}; border-color: ${tileStyle.border}; color: ${tileStyle.text};">
           ${initial}
@@ -199,11 +381,10 @@
         <span class="log-username font-mono">${safeUser}</span>
         <span class="log-timestamp font-mono">${timeStr}</span>
       </div>
+      ${replyHTML}
       <div class="log-body">${safeText}</div>
       <div class="log-reactions" data-msg-id="${msgId}">
-        <button type="button" class="rx-pill" data-emoji="👍" title="React 👍">👍 <span class="rx-count">0</span></button>
-        <button type="button" class="rx-pill" data-emoji="⚡" title="React ⚡">⚡ <span class="rx-count">0</span></button>
-        <button type="button" class="btn-add-rx font-mono" title="Add reaction">+</button>
+        ${buildReactionsHTML(reactionsObj)}
       </div>
     `;
 
@@ -214,7 +395,7 @@
     return row;
   }
 
-  // Event delegation for reactions (avoids 300+ per-row click listeners)
+  // Event delegation for reactions, replies, and jump-to-reply
   messagesList.addEventListener('click', (e) => {
     const rxBtn = e.target.closest('.rx-pill');
     if (rxBtn) {
@@ -222,54 +403,72 @@
       if (!container) return;
       const msgId = container.getAttribute('data-msg-id');
       const emoji = rxBtn.getAttribute('data-emoji');
-      toggleReaction(msgId, emoji, rxBtn);
+      toggleReaction(msgId, emoji);
       return;
     }
 
     const addRxBtn = e.target.closest('.btn-add-rx');
     if (addRxBtn) {
+      e.stopPropagation();
       const container = addRxBtn.closest('.log-reactions');
       if (!container) return;
       const msgId = container.getAttribute('data-msg-id');
-      const extraEmojis = ['❤️', '🔥', '👀'];
-      const chosen = extraEmojis[Math.floor(Math.random() * extraEmojis.length)];
-      let existingBtn = container.querySelector(`.rx-pill[data-emoji="${chosen}"]`);
-      if (!existingBtn) {
-        existingBtn = document.createElement('button');
-        existingBtn.type = 'button';
-        existingBtn.className = 'rx-pill';
-        existingBtn.setAttribute('data-emoji', chosen);
-        existingBtn.innerHTML = `${chosen} <span class="rx-count">0</span>`;
-        container.insertBefore(existingBtn, addRxBtn);
+      openEmojiPicker(addRxBtn, 'reaction', msgId);
+      return;
+    }
+
+    const replyBtn = e.target.closest('.btn-reply');
+    if (replyBtn) {
+      const row = replyBtn.closest('.log-row');
+      if (!row) return;
+      const id = row.getAttribute('data-id');
+      const username = row.getAttribute('data-username') || '';
+      const bodyEl = row.querySelector('.log-body');
+      const text = bodyEl ? bodyEl.textContent : '';
+      setReplyTarget({ id: Number(id) > 0 ? Number(id) : null, username, text });
+      return;
+    }
+
+    const replyRef = e.target.closest('.log-reply-ref');
+    if (replyRef) {
+      const targetId = replyRef.getAttribute('data-reply-id');
+      if (!targetId) return;
+      const targetRow = messagesList.querySelector(`.log-row[data-id="${CSS.escape(targetId)}"]`);
+      if (targetRow) {
+        targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        targetRow.classList.remove('is-highlighted');
+        void targetRow.offsetWidth;
+        targetRow.classList.add('is-highlighted');
+        setTimeout(() => targetRow.classList.remove('is-highlighted'), 1400);
       }
-      toggleReaction(msgId, chosen, existingBtn);
     }
   });
 
-  function toggleReaction(msgId, emoji, btn) {
-    if (!reactionMap.has(msgId)) {
-      reactionMap.set(msgId, new Map());
+  function toggleReaction(msgId, emoji) {
+    if (!currentUser || !emoji) return;
+    const key = String(msgId);
+    const currentObj = reactionMap.get(key) || {};
+    const nextObj = {};
+    for (const [em, users] of Object.entries(currentObj)) {
+      nextObj[em] = Array.isArray(users) ? [...users] : [];
     }
-    const msgReactions = reactionMap.get(msgId);
-    if (!msgReactions.has(emoji)) {
-      msgReactions.set(emoji, new Set());
-    }
-    const userSet = msgReactions.get(emoji);
-
-    if (userSet.has(currentUser)) {
-      userSet.delete(currentUser);
-      btn.classList.remove('reacted');
+    const list = nextObj[emoji] || [];
+    const idx = list.indexOf(currentUser);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      if (list.length === 0) delete nextObj[emoji];
+      else nextObj[emoji] = list;
     } else {
-      userSet.add(currentUser);
-      btn.classList.add('reacted');
+      list.push(currentUser);
+      nextObj[emoji] = list;
     }
 
-    const count = userSet.size;
-    const countSpan = btn.querySelector('.rx-count');
-    if (countSpan) countSpan.textContent = count;
+    // Optimistic UI update immediately
+    updateRowReactions(key, nextObj);
 
-    if (count === 0 && !btn.classList.contains('reacted')) {
-      // keep basic preset buttons visible
+    const numId = Number(msgId);
+    if (socket && Number.isInteger(numId) && numId > 0) {
+      socket.emit('reaction:toggle', { messageId: numId, emoji });
     }
   }
 
@@ -368,6 +567,7 @@
 
       // Populate recent messages in a single DocumentFragment (zero layout thrashing)
       pendingRows.clear();
+      reactionMap.clear();
       lastMessageSender = null;
       lastMessageTime = 0;
       lastMessageDateStr = '';
@@ -423,6 +623,11 @@
         if (tsEl) tsEl.textContent = timeStr;
         const rxEl = pendingRow.querySelector('.log-reactions');
         if (rxEl) rxEl.setAttribute('data-msg-id', realId);
+        if (reactionMap.has(msg.clientMsgId)) {
+          const pendingRx = reactionMap.get(msg.clientMsgId);
+          reactionMap.delete(msg.clientMsgId);
+          reactionMap.set(realId, pendingRx);
+        }
         return;
       }
 
@@ -431,6 +636,11 @@
       if (!isOwn) {
         playBeep();
       }
+    });
+
+    socket.on('reaction:update', (data) => {
+      if (!data || !data.messageId) return;
+      updateRowReactions(data.messageId, data.reactions || {});
     });
 
     socket.on('chat:system', (data) => {
@@ -559,17 +769,21 @@
     const text = messageInput.value.trim();
     if (!text || !socket) return;
 
+    const replyPayload = activeReply ? { ...activeReply } : null;
     const clientMsgId = 'c_' + (++clientMsgSeq);
     const optimisticMsg = {
       id: clientMsgId,
       username: currentUser,
       text,
-      timestamp: Date.now()
+      timestamp: Date.now(),
+      replyTo: replyPayload,
+      reactions: {}
     };
     const row = appendMessage(optimisticMsg, true, messagesList, true);
     pendingRows.set(clientMsgId, row);
 
-    socket.emit('chat:send', { text, clientMsgId });
+    socket.emit('chat:send', { text, clientMsgId, replyTo: replyPayload });
+    if (activeReply) clearReplyTarget();
     messageInput.value = '';
     lastMsgValueLen = 0;
     if (messageInput.style.height && messageInput.style.height !== 'auto') {
