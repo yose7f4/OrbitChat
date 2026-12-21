@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
-const express = require('express');
+const defaultExpress = require('express');
 const { Server } = require('socket.io');
 const defaultDb = require('../db');
 const { logger: defaultLogger } = require('./logger');
@@ -63,6 +63,7 @@ function preloadStaticAssets(publicDir, specs, logger) {
 }
 
 function createChatServer(options = {}) {
+  const express = options.express || defaultExpress;
   const db = options.db || defaultDb;
   const logger = options.logger || defaultLogger;
   const publicDir = options.publicDir || path.join(__dirname, '..', 'public');
