@@ -1,6 +1,5 @@
 # Dependencies
 node_modules/
-package-lock.json
 
 # Local Database & Transcripts
 *.db
@@ -18,4 +17,5 @@ tmp-chrome/
 .env
 .vercel
 
+coverage/
 tsconfig.tsbuildinfo

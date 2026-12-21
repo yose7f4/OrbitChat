@@ -3,8 +3,18 @@
   "version": "1.0.0",
   "description": "Fast real-time chat application with permanent username reservation and SQLite persistence",
   "main": "server.js",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "build": "npm run typecheck && node -e \"console.log('Build verification complete')\"",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
@@ -15,15 +25,25 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "socket.io": "^4.8.1",
-    "tailwind-merge": "^3.7.0"
+    "tailwind-merge": "^3.7.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "autoprefixer": "^10.6.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
     "postcss": "^8.5.32",
+    "prettier": "^3.10.3",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.3.2",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2"
+    "typescript": "~5.9",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
   }
 }
