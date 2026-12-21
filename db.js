@@ -1,8 +1,6 @@
 require('dotenv').config();
 const { logger: defaultLogger } = require('./src/logger');
 const { generateSecretToken, normalizeReplyTo, createBoundedMap } = require('./src/db/normalize');
-const { createSqliteAdapter } = require('./src/db/sqlite-adapter');
-const { createSupabaseAdapter } = require('./src/db/supabase-adapter');
 
 const MAX_USER_CACHE = 5000;
 const MAX_CACHED_MESSAGES = 100;
@@ -22,8 +20,12 @@ function createDbClient(options = {}) {
   const adapter =
     options.adapter ||
     (supabaseUrl && supabaseKey
-      ? createSupabaseAdapter({ url: supabaseUrl, key: supabaseKey, logger })
-      : createSqliteAdapter({ dbPath: options.dbPath }));
+      ? require('./src/db/supabase-adapter').createSupabaseAdapter({
+          url: supabaseUrl,
+          key: supabaseKey,
+          logger
+        })
+      : require('./src/db/sqlite-adapter').createSqliteAdapter({ dbPath: options.dbPath }));
 
   const userCache = createBoundedMap(MAX_USER_CACHE);
   let recentMessagesCache = null;

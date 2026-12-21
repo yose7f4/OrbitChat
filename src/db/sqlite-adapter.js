@@ -1,8 +1,8 @@
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 const { buildReactionMapFromRows, groupReactions, formatMessageRow } = require('./normalize');
 
 function createSqliteAdapter(options = {}) {
+  const { DatabaseSync } = require('node:sqlite');
   const dbPath =
     options.dbPath ||
     (process.env.VERCEL
