@@ -286,10 +286,13 @@
   <!-- SHARED EMOJI PICKER POPOVER -->
   <div id="emoji-picker-popover" class="emoji-popover hidden" role="dialog" aria-label="Emoji picker"></div>
 
-  <!-- Socket.io client & main application script (prioritized before WebGL init) -->
+  <!-- Socket.io client & modular application scripts (prioritized before WebGL init) -->
   <script src="/socket.io/socket.io.js" defer></script>
-  <script src="client.js" defer></script>
+  <script src="js/chat-utils.js" defer></script>
+  <script src="js/chat-ui.js" defer></script>
+  <script src="js/chat-socket.js" defer></script>
   <!-- Orbital background animation -->
-  <script src="blackhole-bg.js" defer></script>
+  <script src="js/blackhole-shaders.js" defer></script>
+  <script src="js/blackhole-renderer.js" defer></script>
 </body>
 </html>

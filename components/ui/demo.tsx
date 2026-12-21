@@ -1,17 +1,17 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from "react";
-import { BlackHoleHeroSection } from "@/components/ui/blackhole-hero-section";
+import { useEffect, useState } from 'react';
+import { BlackHoleHeroSection } from '@/components/ui/blackhole-hero-section';
 
 /** True while the viewport is narrow. Drives the layout swap below. */
-function useNarrow(query = "(max-width: 767px)") {
+function useNarrow(query = '(max-width: 767px)') {
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
     const m = window.matchMedia(query);
     const sync = () => setNarrow(m.matches);
     sync();
-    m.addEventListener("change", sync);
-    return () => m.removeEventListener("change", sync);
+    m.addEventListener('change', sync);
+    return () => m.removeEventListener('change', sync);
   }, [query]);
   return narrow;
 }
@@ -39,7 +39,7 @@ export default function BlackHoleHeroSectionDemo() {
         // half a hole reads as a mistake, and the empty middle it leaves reads
         // as a bug. A wider field makes up the room the narrow frame lost.
         focus={narrow ? [0.5, 0.76] : [0.72, 0.46]}
-        scrim={narrow ? "top" : "left"}
+        scrim={narrow ? 'top' : 'left'}
         scrimStrength={0.9}
         distance={24}
         elevation={narrow ? -7 : -5.5}
@@ -57,8 +57,8 @@ export default function BlackHoleHeroSectionDemo() {
             </h1>
 
             <p className="mt-6 max-w-md text-[0.95rem] leading-relaxed text-white/60 md:mt-7">
-              The ring above the shadow is the far side of the disc, bent over
-              the top. Nothing put it there but gravity.
+              The ring above the shadow is the far side of the disc, bent over the top. Nothing put
+              it there but gravity.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3 md:mt-10">
