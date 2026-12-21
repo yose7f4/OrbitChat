@@ -1,4 +1,4 @@
-const { createChatServer } = require('./src/app');
+const { createChatServer } = require('./src/chat-server');
 const { logger } = require('./src/logger');
 
 const PORT = process.env.PORT || 3000;

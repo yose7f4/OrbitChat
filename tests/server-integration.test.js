@@ -4,7 +4,7 @@ import path from 'node:path';
 import request from 'supertest';
 import { io as createClient } from 'socket.io-client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import appModule from '../src/app';
+import appModule from '../src/chat-server';
 import dbModule from '../db';
 import loggerModule from '../src/logger';
 

@@ -22,7 +22,7 @@ OrbitChat is an open-source real-time broadcast and chat workspace with a custom
 
 ```mermaid
 flowchart LR
-    Browser["Browser Client\n(public/index.html + public/js/*)"] -->|POST /api/auth + Socket.io| App["Express & Socket.io App\n(server.js -> src/app.js)"]
+    Browser["Browser Client\n(public/index.html + public/js/*)"] -->|POST /api/auth + Socket.io| App["Express & Socket.io App\n(server.js -> src/chat-server.js)"]
     App --> Validation["Zod Boundary Schemas\n(src/validation.js)"]
     App --> Logger["Structured JSON Logger\n(src/logger.js)"]
     App --> DB["Database Facade\n(db.js)"]
@@ -36,7 +36,7 @@ flowchart LR
 ├── server.js                      # Process entrypoint (local & Vercel)
 ├── db.js                          # Database facade (createDbClient + singleton exports)
 ├── src/
-│   ├── app.js                     # Express + Socket.io app factory, compression, security headers
+│   ├── chat-server.js             # Express + Socket.io app factory, compression, security headers
 │   ├── logger.js                  # Structured JSON logger
 │   ├── validation.js              # Zod schemas for /api/auth and socket events
 │   └── db/
