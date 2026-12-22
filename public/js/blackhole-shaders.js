@@ -426,6 +426,50 @@ void main() {
     paused: false
   };
 
+  const profiles = {
+    full: {
+      steps: 150,
+      minSteps: 100,
+      maxSteps: 160,
+      resolution: 0.55,
+      minScale: 0.36,
+      maxScale: 0.6,
+      maxDpr: 1.5,
+      minFrameMs: 0,
+      fov: 44,
+      focus: [0.65, 0.45]
+    },
+    phone: {
+      steps: 96,
+      minSteps: 68,
+      maxSteps: 112,
+      resolution: 0.4,
+      minScale: 0.3,
+      maxScale: 0.46,
+      maxDpr: 1.0,
+      minFrameMs: 32,
+      fov: 54,
+      focus: [0.5, 0.46]
+    }
+  };
+
+  function detectPhoneDevice() {
+    const coarse =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const narrow = window.innerWidth <= 768;
+    return coarse || narrow;
+  }
+
+  function getSavedMode() {
+    try {
+      const saved = localStorage.getItem('orbit_chat_bg_mode');
+      if (saved === 'phone' || saved === 'full' || saved === 'off') return saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    return detectPhoneDevice() ? 'phone' : 'full';
+  }
+
   return {
     VERT,
     SCENE_FRAG,
@@ -436,6 +480,9 @@ void main() {
     RAD,
     HALTON,
     props,
+    profiles,
+    detectPhoneDevice,
+    getSavedMode,
     hexToLinear
   };
 })();

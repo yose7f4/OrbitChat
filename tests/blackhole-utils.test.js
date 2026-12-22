@@ -26,6 +26,10 @@ describe('blackhole shader config & structured logger', () => {
     expect(shortRed[0]).toBeCloseTo(1, 5);
     expect(shortRed[1]).toBe(0);
     expect(shortRed[2]).toBe(0);
+    expect(bh.profiles.phone.maxDpr).toBe(1.0);
+    expect(bh.profiles.phone.steps).toBeLessThan(bh.profiles.full.steps);
+    expect(bh.profiles.phone.resolution).toBeLessThan(bh.profiles.full.resolution);
+    expect(bh.profiles.phone.minFrameMs).toBeGreaterThanOrEqual(30);
   });
 
   it('writes valid JSON log entries and respects log threshold', () => {

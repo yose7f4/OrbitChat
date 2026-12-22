@@ -395,6 +395,40 @@ input, textarea, button {
   color: var(--text);
 }
 
+.btn-mode {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  height: 28px;
+  padding: 0 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 120ms, border-color 120ms, color 120ms;
+}
+
+.btn-mode:hover {
+  background: var(--raised);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.btn-mode.is-phone {
+  border-color: rgba(198, 255, 61, 0.35);
+  color: var(--accent);
+  background: rgba(198, 255, 61, 0.06);
+}
+
+.btn-mode.is-off {
+  color: var(--text-muted);
+  border-style: dashed;
+}
+
 .btn-users {
   background: var(--raised);
   border: 1px solid var(--border);
@@ -1272,6 +1306,73 @@ input, textarea, button {
   to { opacity: 1; }
 }
 
+@media (hover: none) {
+  .btn-reply {
+    opacity: 0.7;
+  }
+  .btn-add-rx {
+    opacity: 0.7;
+  }
+  .log-row:hover {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+}
+
+/* Mobile / Phone Mode — fast compositing & comfortable touch targets */
+body.mobile-mode .log-row:hover {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+body.mobile-mode .log-viewport {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  background: rgba(11, 11, 12, 0.34);
+}
+
+body.mobile-mode .log-row {
+  animation: none;
+}
+
+body.mobile-mode .log-meta-line,
+body.mobile-mode .log-body {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+
+body.mobile-mode .btn-reply,
+body.mobile-mode .btn-add-rx {
+  opacity: 0.78;
+  background: rgba(11, 11, 13, 0.62);
+}
+
+body.mobile-mode .rx-pill {
+  padding: 3px 7px;
+  font-size: 11px;
+  min-height: 24px;
+  background: rgba(11, 11, 13, 0.62);
+  border-color: rgba(255, 255, 255, 0.16);
+  touch-action: manipulation;
+}
+
+body.mobile-mode .btn-add-rx {
+  width: 24px;
+  height: 24px;
+  touch-action: manipulation;
+}
+
+body.mobile-mode .btn-reply {
+  width: 28px;
+  height: 26px;
+  touch-action: manipulation;
+}
+
+body.bg-off .blackhole-canvas {
+  display: none;
+}
+
 /* ==========================================================================
    10. MOBILE RESPONSIVENESS
    ========================================================================== */
@@ -1280,12 +1381,38 @@ input, textarea, button {
     display: none;
   }
 
+  .app-header {
+    padding: 0 max(0.65rem, env(safe-area-inset-right)) 0 max(0.65rem, env(safe-area-inset-left));
+    gap: 0.4rem;
+  }
+
+  .header-controls {
+    gap: 0.25rem;
+  }
+
+  .btn-icon {
+    width: 34px;
+    height: 34px;
+    touch-action: manipulation;
+  }
+
+  .btn-mode {
+    height: 30px;
+    padding: 0 0.45rem;
+  }
+
+  .btn-users {
+    height: 30px;
+    margin-left: 0.15rem;
+    touch-action: manipulation;
+  }
+
   .users-sidebar {
     position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
-    width: 220px;
+    width: min(240px, 78vw);
     z-index: 100;
     transform: translateX(100%);
     box-shadow: -8px 0 24px rgba(0, 0, 0, 0.6);
@@ -1301,15 +1428,67 @@ input, textarea, button {
     border: none;
     color: var(--text-muted);
     cursor: pointer;
-    padding: 0.2rem;
+    padding: 0.35rem;
+    touch-action: manipulation;
   }
 
   .log-viewport {
-    padding: 1rem 0.75rem 0.5rem 0.75rem;
+    padding: 0.85rem 0.65rem 0.5rem 0.65rem;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .composer-dock {
+    padding: 0.55rem 0.65rem max(0.6rem, env(safe-area-inset-bottom)) 0.65rem;
+  }
+
+  /* 16px prevents iOS Safari auto-zoom on input focus */
+  .composer-input-row textarea,
+  .auth-form input {
+    font-size: 16px;
+  }
+
+  .btn-composer-emoji,
+  .btn-send {
+    width: 34px;
+    height: 34px;
+    touch-action: manipulation;
+  }
+
+  .emoji-popover {
+    max-width: calc(100vw - 16px);
+  }
+
+  .emoji-opt {
+    width: 36px;
+    height: 36px;
+    font-size: 18px;
+  }
+
+  .auth-viewport {
+    padding: 1rem max(0.75rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+  }
+
+  .auth-panel {
+    padding: 1.5rem 1.25rem;
+  }
+
+  .log-reply-ref {
+    max-width: calc(100% - 42px);
   }
 
   .composer-meta .composer-hint {
     display: none;
+  }
+}
+
+@media (max-width: 430px) {
+  .header-status .status-text {
+    display: none;
+  }
+
+  .brand-name {
+    font-size: 12.5px;
   }
 }
 

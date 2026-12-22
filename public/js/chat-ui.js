@@ -428,6 +428,51 @@
   });
   updateSoundUI();
 
+  // Phone / Performance Mode toggle: phone (Fast Live) -> full (High) -> off (Static)
+  const MODE_ORDER = ['phone', 'full', 'off'];
+  const MODE_META = {
+    phone: { label: 'LITE', title: 'Mode: Fast Phone Live (click for Full)' },
+    full: { label: 'FULL', title: 'Mode: Full Live (click for Static Off)' },
+    off: { label: 'OFF', title: 'Mode: Static Off (click for Fast Phone Live)' }
+  };
+
+  function getActiveBgMode() {
+    if (window.OrbitBlackhole && typeof window.OrbitBlackhole.getMode === 'function') {
+      return window.OrbitBlackhole.getMode();
+    }
+    const saved = localStorage.getItem('orbit_chat_bg_mode');
+    if (saved === 'phone' || saved === 'full' || saved === 'off') return saved;
+    const isPhone =
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+      window.innerWidth <= 768;
+    return isPhone ? 'phone' : 'full';
+  }
+
+  function updateModeUI(mode) {
+    if (!dom.toggleModeBtn || !dom.modeLabel) return;
+    const meta = MODE_META[mode] || MODE_META.phone;
+    dom.modeLabel.textContent = meta.label;
+    dom.toggleModeBtn.title = meta.title;
+    dom.toggleModeBtn.classList.toggle('is-phone', mode === 'phone');
+    dom.toggleModeBtn.classList.toggle('is-off', mode === 'off');
+    document.body.classList.toggle('mobile-mode', mode === 'phone');
+    document.body.classList.toggle('bg-off', mode === 'off');
+  }
+
+  if (dom.toggleModeBtn) {
+    updateModeUI(getActiveBgMode());
+    dom.toggleModeBtn.addEventListener('click', () => {
+      const current = getActiveBgMode();
+      const next = MODE_ORDER[(MODE_ORDER.indexOf(current) + 1) % MODE_ORDER.length];
+      if (window.OrbitBlackhole && typeof window.OrbitBlackhole.setMode === 'function') {
+        window.OrbitBlackhole.setMode(next);
+      } else {
+        localStorage.setItem('orbit_chat_bg_mode', next);
+      }
+      updateModeUI(next);
+    });
+  }
+
   dom.showKeyBtn.addEventListener('click', () => {
     dom.modalUsername.textContent = `@${state.currentUser}`;
     dom.modalKeyText.textContent = state.currentToken;

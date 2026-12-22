@@ -52,7 +52,9 @@ window.OrbitChat = (function () {
 
     toggleSoundBtn: document.getElementById('toggle-sound-btn'),
     soundIconOn: document.getElementById('sound-icon-on'),
-    soundIconOff: document.getElementById('sound-icon-off')
+    soundIconOff: document.getElementById('sound-icon-off'),
+    toggleModeBtn: document.getElementById('toggle-mode-btn'),
+    modeLabel: document.getElementById('mode-label')
   };
 
   const state = {
