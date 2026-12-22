@@ -37,6 +37,11 @@ const DEFAULT_ASSET_SPECS = [
     route: '/js/blackhole-renderer.js',
     file: 'js/blackhole-renderer.js',
     type: 'application/javascript; charset=utf-8'
+  },
+  {
+    route: '/wasm/orbit_blackhole.wasm',
+    file: 'wasm/orbit_blackhole.wasm',
+    type: 'application/wasm'
   }
 ];
 

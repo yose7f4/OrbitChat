@@ -1,0 +1,15 @@
+[package]
+name = "orbit-blackhole"
+version = "0.1.0"
+edition = "2021"
+description = "OrbitChat relativistic black hole simulation kernel & adaptive quality engine (compiled to WASM)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -18,4 +18,5 @@ tmp-chrome/
 .vercel
 
 coverage/
+rust-blackhole/target/
 tsconfig.tsbuildinfo

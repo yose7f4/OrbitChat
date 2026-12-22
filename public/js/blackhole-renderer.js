@@ -1,4 +1,4 @@
-// OrbitChat — High-Performance Relativistic WebGL Black Hole Renderer (Desktop + Fast Phone Live)
+// OrbitChat — Relativistic WebGL Black Hole Renderer (driven by Rust/WASM kernel)
 (function (bh) {
   'use strict';
 
@@ -12,24 +12,16 @@
     BRIGHT_FRAG,
     BLUR_FRAG,
     COMPOSITE_FRAG,
-    RAD,
-    HALTON,
     props,
-    profiles,
-    getSavedMode,
-    hexToLinear
+    getSavedMode
   } = bh;
 
-  const hotLinear = hexToLinear(props.hotColor);
-  const midLinear = hexToLinear(props.midColor);
-  const coolLinear = hexToLinear(props.coolColor);
-  const diskOuterVal = Math.max(props.diskInner + 0.5, props.diskOuter);
-  const diskInnerVal = Math.max(1.05, props.diskInner);
-  const distVal = Math.max(2.2, props.distance);
-  const skyRVal = Math.max(distVal * 1.35, diskOuterVal * 2.4);
-  const rollRad = props.roll * RAD;
-  const cosRoll = Math.cos(rollRad);
-  const sinRoll = Math.sin(rollRad);
+  const WASM_URL = '/wasm/orbit_blackhole.wasm';
+  const MODE_FULL = 0;
+  const MODE_PHONE = 1;
+  const MODE_OFF = 2;
+
+  const modeToId = (m) => (m === 'phone' ? MODE_PHONE : m === 'off' ? MODE_OFF : MODE_FULL);
   const scrimDirVal =
     props.scrim === 'left'
       ? 1
@@ -40,9 +32,17 @@
           : props.scrim === 'bottom'
             ? 4
             : 0;
+  const diskOuterVal = Math.max(props.diskInner + 0.5, props.diskOuter);
+  const diskInnerVal = Math.max(1.05, props.diskInner);
+  const distVal = Math.max(2.2, props.distance);
+  const skyRVal = Math.max(distVal * 1.35, diskOuterVal * 2.4);
+
+  let wasm = null;
+  let framePtr = 0;
+  let frameLen = 32;
+  let colorsPtr = 0;
 
   let activeMode = getSavedMode();
-  let activeProfile = activeMode === 'phone' ? profiles.phone : profiles.full;
   let gl = null;
   let software = false;
   let isGL2 = false;
@@ -63,33 +63,21 @@
   let histB = null;
   let bloomA = null;
   let bloomB = null;
-  let settled = 0;
 
   let width = 0;
   let height = 0;
   let sceneW = 0;
   let sceneH = 0;
-  let dynamicScale = activeProfile.resolution;
-  let dynamicSteps = activeProfile.steps;
-  let emaDt = 16.7;
-  let slowFrames = 0;
-  let fastFrames = 0;
-  let lastAdaptTime = 0;
-  let clock = 0;
   let lastFrame = 0;
   let raf = 0;
   let resizeRaf = 0;
   let initialized = false;
-
-  let pointerX = 0;
-  let pointerY = 0;
-  let targetPointerX = 0;
-  let targetPointerY = 0;
-  let dragAzimuth = 0;
-  let dragElevation = 0;
+  let booting = false;
   let isDragging = false;
   let startX = 0;
   let startY = 0;
+
+  const frameView = () => new Float32Array(wasm.memory.buffer, framePtr, frameLen);
 
   function compile(type, src) {
     const sh = gl.createShader(type);
@@ -151,18 +139,16 @@
     return { fb, tex, w, h };
   }
 
-  function updateFramingUniforms() {
+  function uploadFramingUniforms(f) {
     if (!gl || !sceneProg) return;
-    const isPortrait = window.innerWidth < window.innerHeight;
-    const fov = isPortrait ? 54 : activeProfile.fov;
-    const focus = isPortrait ? profiles.phone.focus : activeProfile.focus;
-    const tanHalfVal = Math.tan(Math.max(8, Math.min(110, fov)) * 0.5 * RAD);
     gl.useProgram(sceneProg.program);
-    gl.uniform1f(sceneProg.u.uTanHalf, tanHalfVal);
-    gl.uniform2f(sceneProg.u.uFocus, focus[0], 1 - focus[1]);
+    gl.uniform1f(sceneProg.u.uTanHalf, f[18]);
+    gl.uniform2f(sceneProg.u.uFocus, f[19], f[20]);
   }
 
   function uploadStaticUniforms() {
+    const colors = new Float32Array(wasm.memory.buffer, colorsPtr, 9);
+    const f = frameView();
     const su = sceneProg.u;
     gl.useProgram(sceneProg.program);
     gl.uniform1f(su.uSkyR, skyRVal);
@@ -174,12 +160,12 @@
     gl.uniform1f(su.uGrain, Math.max(0.02, props.grain));
     gl.uniform1f(su.uBright, Math.max(0, props.brightness));
     gl.uniform1f(su.uDoppler, Math.max(0, Math.min(1, props.doppler)));
-    gl.uniform3f(su.uHot, hotLinear[0], hotLinear[1], hotLinear[2]);
-    gl.uniform3f(su.uMid, midLinear[0], midLinear[1], midLinear[2]);
-    gl.uniform3f(su.uCool, coolLinear[0], coolLinear[1], coolLinear[2]);
+    gl.uniform3f(su.uHot, colors[0], colors[1], colors[2]);
+    gl.uniform3f(su.uMid, colors[3], colors[4], colors[5]);
+    gl.uniform3f(su.uCool, colors[6], colors[7], colors[8]);
     gl.uniform1f(su.uStars, Math.max(0, props.starBrightness));
     gl.uniform1f(su.uEncode, hdr ? 0 : 1);
-    updateFramingUniforms();
+    uploadFramingUniforms(f);
 
     gl.useProgram(blendProg.program);
     gl.uniform1i(blendProg.u.uCur, 0);
@@ -232,23 +218,26 @@
       gl.deleteFramebuffer(t.fb);
     }
     scene = histA = histB = bloomA = bloomB = null;
-    settled = 0;
+    if (wasm) wasm.bh_reset_settled();
   }
 
   function resize(force = false) {
-    if (!gl || !sceneProg || activeMode === 'off') return;
-    const dpr = software
-      ? 1
-      : Math.min(window.devicePixelRatio || 1, Math.max(1, activeProfile.maxDpr));
+    if (!gl || !sceneProg || !wasm || activeMode === 'off') return;
     const cssW = Math.max(1, Math.round(window.innerWidth));
     const cssH = Math.max(1, Math.round(window.innerHeight));
-    const scale = software ? 0.3 : Math.min(0.75, Math.max(activeProfile.minScale, dynamicScale));
+    wasm.bh_set_viewport(cssW, cssH);
+    const f = frameView();
+    uploadFramingUniforms(f);
+
+    const scale = f[22];
+    const maxDpr = f[23];
+    const dpr = software ? 1 : Math.min(window.devicePixelRatio || 1, Math.max(1, maxDpr));
     const w = Math.max(2, Math.round(cssW * dpr));
     const h = Math.max(2, Math.round(cssH * dpr));
     const sw = Math.max(2, Math.round(w * scale));
     const sh = Math.max(2, Math.round(h * scale));
-    updateFramingUniforms();
     if (!force && w === width && h === height && sw === sceneW && sh === sceneH) return;
+
     width = w;
     height = h;
     sceneW = sw;
@@ -282,14 +271,11 @@
     gl.viewport(0, 0, target ? target.w : width, target ? target.h : height);
   }
 
-  function draw() {
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-  }
-
-  function bind(tex, unit) {
+  const draw = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const bind = (tex, unit) => {
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, tex);
-  }
+  };
 
   function isUiTarget(el) {
     if (!el || !el.closest) return false;
@@ -305,7 +291,8 @@
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (activeMode === 'off' || e.pointerType === 'touch' || isUiTarget(e.target)) return;
+      if (!wasm || activeMode === 'off' || e.pointerType === 'touch' || isUiTarget(e.target))
+        return;
       isDragging = true;
       startX = e.clientX;
       startY = e.clientY;
@@ -316,12 +303,12 @@
   window.addEventListener(
     'pointermove',
     (e) => {
-      if (activeMode === 'off' || activeMode === 'phone') return;
-      targetPointerX = (e.clientX / window.innerWidth - 0.5) * 2;
-      targetPointerY = (e.clientY / window.innerHeight - 0.5) * 2;
+      if (!wasm || activeMode === 'off' || activeMode === 'phone') return;
+      const tx = (e.clientX / window.innerWidth - 0.5) * 2;
+      const ty = (e.clientY / window.innerHeight - 0.5) * 2;
+      wasm.bh_set_pointer(tx, ty);
       if (isDragging) {
-        dragAzimuth += (e.clientX - startX) * 0.4;
-        dragElevation -= (e.clientY - startY) * 0.25;
+        wasm.bh_add_drag(e.clientX - startX, e.clientY - startY);
         startX = e.clientX;
         startY = e.clientY;
       }
@@ -335,60 +322,35 @@
   window.addEventListener('pointerup', stopDrag, { passive: true });
   window.addEventListener('pointercancel', stopDrag, { passive: true });
 
-  function render(t) {
-    if (!sceneProg || !blendProg || !brightProg || !blurProg || !compProg) return;
+  function renderFrame(now, frameMs) {
     if (!scene || !histA || !histB || !bloomA || !bloomB) return;
 
-    pointerX += (targetPointerX - pointerX) * 0.05;
-    pointerY += (targetPointerY - pointerY) * 0.05;
-    const az = (props.azimuth + dragAzimuth + pointerX * 18 + props.orbitSpeed * t) * RAD;
-    const el = Math.max(-85, Math.min(85, props.elevation + dragElevation + pointerY * 12)) * RAD;
-    const ce = Math.cos(el);
-    const camX = distVal * ce * Math.cos(az);
-    const camY = distVal * Math.sin(el);
-    const camZ = distVal * ce * Math.sin(az);
-    const fx = -camX / distVal;
-    const fy = -camY / distVal;
-    const fz = -camZ / distVal;
-    let rx = fz;
-    let rz = -fx;
-    const rl = Math.hypot(rx, 0, rz) || 1;
-    rx /= rl;
-    rz /= rl;
-    const ux = -rz * fy;
-    const uy = rz * fx - rx * fz;
-    const uz = rx * fy;
-    const RX = rx * cosRoll + ux * sinRoll;
-    const RY = uy * sinRoll;
-    const RZ = rz * cosRoll + uz * sinRoll;
-    const UX = -rx * sinRoll + ux * cosRoll;
-    const UY = uy * cosRoll;
-    const UZ = -rz * sinRoll + uz * cosRoll;
+    // Run simulation step, camera basis, TAA jitter, and adaptive governor in Rust/WASM
+    wasm.bh_step(now, frameMs);
+    const f = frameView();
+    if (f[25] > 0.5) resize(true);
 
     pass(sceneProg, scene);
     const u = sceneProg.u;
-    gl.uniform1f(u.uTime, t);
-    gl.uniform3f(u.uCamPos, camX, camY, camZ);
-    gl.uniform3f(u.uRight, RX, RY, RZ);
-    gl.uniform3f(u.uUp, UX, UY, UZ);
-    gl.uniform3f(u.uFwd, fx, fy, fz);
-    gl.uniform1f(u.uSteps, software ? 72 : Math.max(60, Math.min(180, Math.round(dynamicSteps))));
-    const h = HALTON[settled % HALTON.length];
-    gl.uniform2f(u.uJitter, h[0] - 0.5, h[1] - 0.5);
-    gl.uniform1f(u.uSeed, (settled % 64) * 17.13);
+    gl.uniform1f(u.uTime, f[0]);
+    gl.uniform3f(u.uCamPos, f[1], f[2], f[3]);
+    gl.uniform3f(u.uRight, f[4], f[5], f[6]);
+    gl.uniform3f(u.uUp, f[7], f[8], f[9]);
+    gl.uniform3f(u.uFwd, f[10], f[11], f[12]);
+    gl.uniform1f(u.uSteps, f[13]);
+    gl.uniform2f(u.uJitter, f[14], f[15]);
+    gl.uniform1f(u.uSeed, f[16]);
     draw();
 
-    const alpha = settled === 0 ? 1 : activeMode === 'phone' ? 0.24 : 0.18;
     pass(blendProg, histB);
     bind(scene.tex, 0);
     bind(histA.tex, 1);
-    gl.uniform1f(blendProg.u.uAlpha, alpha);
+    gl.uniform1f(blendProg.u.uAlpha, f[17]);
     draw();
     const shown = histB;
     const tmp = histA;
     histA = histB;
     histB = tmp;
-    settled++;
 
     pass(brightProg, bloomA);
     bind(shown.tex, 0);
@@ -402,7 +364,7 @@
     };
     blurStep(bloomA, bloomB, 1, 0);
     blurStep(bloomB, bloomA, 0, 1);
-    if (activeMode !== 'phone') {
+    if (f[26] > 0.5) {
       blurStep(bloomA, bloomB, 2.6, 0);
       blurStep(bloomB, bloomA, 0, 2.6);
     }
@@ -410,53 +372,8 @@
     pass(compProg, null);
     bind(shown.tex, 0);
     bind(bloomA.tex, 1);
-    gl.uniform1f(compProg.u.uSeed, (t * 60) % 1000);
+    gl.uniform1f(compProg.u.uSeed, f[21]);
     draw();
-  }
-
-  function adaptQuality(now, frameMs) {
-    if (software || frameMs <= 0 || frameMs > 250) return;
-    emaDt = emaDt * 0.9 + frameMs * 0.1;
-    const slowThresh = activeMode === 'phone' ? 48 : 24;
-    const fastThresh = activeMode === 'phone' ? 35 : 17.5;
-    if (emaDt > slowThresh) {
-      slowFrames++;
-      fastFrames = 0;
-    } else if (emaDt < fastThresh) {
-      fastFrames++;
-      slowFrames = 0;
-    } else {
-      slowFrames = fastFrames = 0;
-    }
-    if (now - lastAdaptTime < 1500) return;
-    if (slowFrames >= 12) {
-      lastAdaptTime = now;
-      slowFrames = 0;
-      dynamicSteps = Math.max(activeProfile.minSteps, dynamicSteps - 14);
-      const nextScale = Math.max(
-        activeProfile.minScale,
-        Math.round((dynamicScale - 0.06) * 100) / 100
-      );
-      if (nextScale !== dynamicScale) {
-        dynamicScale = nextScale;
-        resize();
-      }
-    } else if (
-      fastFrames >= 75 &&
-      (dynamicScale < activeProfile.maxScale || dynamicSteps < activeProfile.maxSteps)
-    ) {
-      lastAdaptTime = now;
-      fastFrames = 0;
-      dynamicSteps = Math.min(activeProfile.maxSteps, dynamicSteps + 8);
-      const nextScale = Math.min(
-        activeProfile.maxScale,
-        Math.round((dynamicScale + 0.04) * 100) / 100
-      );
-      if (nextScale !== dynamicScale) {
-        dynamicScale = nextScale;
-        resize();
-      }
-    }
   }
 
   function stopLoop() {
@@ -468,18 +385,16 @@
   }
 
   function tick(now) {
-    if (activeMode === 'off' || document.hidden) {
+    if (activeMode === 'off' || document.hidden || !wasm) {
       raf = 0;
       return;
     }
     raf = requestAnimationFrame(tick);
     const frameMs = lastFrame ? now - lastFrame : 0;
-    if (activeProfile.minFrameMs > 0 && lastFrame && frameMs < activeProfile.minFrameMs) return;
-    const dt = frameMs ? Math.min(0.08, frameMs / 1000) : 0;
+    const minFrameMs = frameView()[24];
+    if (minFrameMs > 0 && lastFrame && frameMs < minFrameMs) return;
     lastFrame = now;
-    if (frameMs > 0) adaptQuality(now, frameMs);
-    if (!props.paused) clock += dt;
-    render(clock);
+    renderFrame(now, frameMs);
   }
 
   function startLoop() {
@@ -496,51 +411,89 @@
     });
   }
 
-  function init() {
-    if (initialized) return true;
-    const opts = {
-      alpha: false,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      powerPreference: activeMode === 'phone' ? 'low-power' : 'high-performance',
-      preserveDrawingBuffer: false
-    };
-    gl = canvas.getContext('webgl2', opts) || canvas.getContext('webgl', opts);
-    if (!gl) return false;
-
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
-    software = /swiftshader|llvmpipe|softpipe|software|microsoft basic/i.test(renderer);
-    isGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
-    hdr = true;
-    texType = gl.UNSIGNED_BYTE;
-    internal = gl.RGBA;
-    if (isGL2) {
-      const ok =
-        gl.getExtension('EXT_color_buffer_half_float') || gl.getExtension('EXT_color_buffer_float');
-      if (ok) {
-        texType = gl.HALF_FLOAT;
-        internal = gl.RGBA16F;
-      } else hdr = false;
-    } else {
-      const hf = gl.getExtension('OES_texture_half_float');
-      const cb = gl.getExtension('EXT_color_buffer_half_float');
-      if (hf && cb) texType = hf.HALF_FLOAT_OES;
-      else hdr = false;
+  async function loadWasmKernel() {
+    const resp = await fetch(WASM_URL);
+    if (!resp.ok) throw new Error(`WASM load failed: ${resp.status}`);
+    if (WebAssembly.instantiateStreaming) {
+      try {
+        const res = await WebAssembly.instantiateStreaming(resp.clone(), {});
+        return res.instance.exports;
+      } catch {
+        // Fallback if server MIME header is not application/wasm
+      }
     }
-    if (!hdr) {
+    const bytes = await resp.arrayBuffer();
+    const res = await WebAssembly.instantiate(bytes, {});
+    return res.instance.exports;
+  }
+
+  async function init() {
+    if (initialized) return true;
+    if (booting) return false;
+    booting = true;
+    try {
+      const opts = {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        powerPreference: activeMode === 'phone' ? 'low-power' : 'high-performance',
+        preserveDrawingBuffer: false
+      };
+      gl = canvas.getContext('webgl2', opts) || canvas.getContext('webgl', opts);
+      if (!gl) return false;
+
+      wasm = await loadWasmKernel();
+      frameLen = wasm.bh_buf_len();
+      colorsPtr = wasm.bh_colors_ptr();
+
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+      software = /swiftshader|llvmpipe|softpipe|software|microsoft basic/i.test(renderer);
+      isGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+      hdr = true;
       texType = gl.UNSIGNED_BYTE;
       internal = gl.RGBA;
+      if (isGL2) {
+        const ok =
+          gl.getExtension('EXT_color_buffer_half_float') ||
+          gl.getExtension('EXT_color_buffer_float');
+        if (ok) {
+          texType = gl.HALF_FLOAT;
+          internal = gl.RGBA16F;
+        } else hdr = false;
+      } else {
+        const hf = gl.getExtension('OES_texture_half_float');
+        const cb = gl.getExtension('EXT_color_buffer_half_float');
+        if (hf && cb) texType = hf.HALF_FLOAT_OES;
+        else hdr = false;
+      }
+      if (!hdr) {
+        texType = gl.UNSIGNED_BYTE;
+        internal = gl.RGBA;
+      }
+      const linearOK = isGL2 || !!gl.getExtension('OES_texture_half_float_linear') || !hdr;
+      filter = linearOK ? gl.LINEAR : gl.NEAREST;
+      pack = hdr ? 1 : 0.12;
+
+      framePtr = wasm.bh_init(
+        modeToId(activeMode),
+        software ? 1 : 0,
+        window.innerWidth,
+        window.innerHeight
+      );
+      if (!build()) return false;
+      initialized = true;
+      window.addEventListener('resize', scheduleResize, { passive: true });
+      resize(true);
+      bh.engine = 'rust-wasm';
+      return true;
+    } catch (err) {
+      console.error('blackhole: wasm init failed —', err);
+      return false;
+    } finally {
+      booting = false;
     }
-    const linearOK = isGL2 || !!gl.getExtension('OES_texture_half_float_linear') || !hdr;
-    filter = linearOK ? gl.LINEAR : gl.NEAREST;
-    pack = hdr ? 1 : 0.12;
-    if (!build()) return false;
-    initialized = true;
-    window.addEventListener('resize', scheduleResize, { passive: true });
-    resize(true);
-    return true;
   }
 
   function applyMode(nextMode) {
@@ -552,18 +505,15 @@
       if (gl) dropTargets();
       return;
     }
-    activeProfile = activeMode === 'phone' ? profiles.phone : profiles.full;
-    dynamicScale = activeProfile.resolution;
-    dynamicSteps = activeProfile.steps;
-    emaDt = activeMode === 'phone' ? 33.3 : 16.7;
-    slowFrames = fastFrames = 0;
-    if (activeMode === 'phone') {
-      pointerX = targetPointerX = pointerY = targetPointerY = 0;
-    }
-    if (initialized || init()) {
+    if (initialized && wasm) {
+      wasm.bh_set_mode(modeToId(activeMode));
       resize(true);
       startLoop();
+      return;
     }
+    init().then((ok) => {
+      if (ok && activeMode !== 'off') startLoop();
+    });
   }
 
   bh.getMode = () => activeMode;
@@ -586,7 +536,10 @@
   document.body.classList.toggle('bg-off', activeMode === 'off');
 
   const boot = () => {
-    if (activeMode !== 'off' && init()) startLoop();
+    if (activeMode === 'off') return;
+    init().then((ok) => {
+      if (ok && activeMode !== 'off') startLoop();
+    });
   };
   if (typeof requestAnimationFrame === 'function') {
     requestAnimationFrame(() => setTimeout(boot, 0));

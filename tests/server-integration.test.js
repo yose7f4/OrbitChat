@@ -76,6 +76,10 @@ describe('HTTP & Socket.io server integration', () => {
       const scriptRes = await request(chat.app).get(scriptPath);
       expect(scriptRes.status).toBe(200);
     }
+
+    const wasmRes = await request(chat.app).get('/wasm/orbit_blackhole.wasm');
+    expect(wasmRes.status).toBe(200);
+    expect(wasmRes.headers['content-type']).toContain('application/wasm');
   });
 
   it('validates and authenticates via POST /api/auth', async () => {
