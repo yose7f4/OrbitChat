@@ -75,7 +75,16 @@ window.OrbitChat = (function () {
     reactionMap: new Map(),
     pendingRows: new Map(),
     activeReply: null,
-    emojiPickerCtx: null
+    emojiPickerCtx: null,
+    isVerified: false,
+    rooms: [],
+    activeRoomId: null,
+    activeRoom: null,
+    activeRoomMembers: [],
+    activeRoomInvites: [],
+    globalMessages: [],
+    globalOnlineUsers: [],
+    pendingInviteCode: ''
   };
 
   const PRESET_REACTIONS = ['👍', '⚡'];

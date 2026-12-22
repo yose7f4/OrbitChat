@@ -174,7 +174,15 @@
 
     const numId = Number(msgId);
     if (state.socket && Number.isInteger(numId) && numId > 0) {
-      state.socket.emit('reaction:toggle', { messageId: numId, emoji });
+      if (state.activeRoomId) {
+        state.socket.emit('room:reaction:toggle', {
+          roomId: state.activeRoomId,
+          messageId: numId,
+          emoji
+        });
+      } else {
+        state.socket.emit('reaction:toggle', { messageId: numId, emoji });
+      }
     }
   }
 
@@ -355,6 +363,11 @@
         closeEmojiPicker();
         return;
       }
+      const openModal = document.querySelector('.modal-layer:not(.hidden)');
+      if (openModal) {
+        openModal.classList.add('hidden');
+        return;
+      }
       if (state.activeReply) clearReplyTarget();
     }
   });
@@ -510,6 +523,7 @@
 
   dom.logoutBtn.addEventListener('click', () => {
     if (confirm('Switch handle? Your handle remains reserved under your private key.')) {
+      state.socket?.emit('auth:logout');
       localStorage.removeItem('orbit_chat_username');
       localStorage.removeItem('orbit_chat_token');
       window.location.reload();

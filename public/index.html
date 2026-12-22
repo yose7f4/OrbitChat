@@ -152,10 +152,49 @@
       </div>
     </header>
 
+    <!-- CHANNEL / ROOMS BAR -->
+    <nav class="channel-bar font-mono" id="channel-bar" aria-label="Chat channels and private rooms">
+      <div class="channel-tabs" id="channel-tabs">
+        <button type="button" class="channel-tab is-active" data-channel="global" id="tab-global">
+          <span class="tab-prefix">#</span>
+          <span>global</span>
+        </button>
+        <div id="room-tabs-list" class="room-tabs-list"></div>
+      </div>
+      <div class="channel-actions">
+        <button type="button" id="open-join-room-btn" class="btn-channel-action" title="Join private room with invite">
+          <span>Join</span>
+        </button>
+        <button type="button" id="open-create-room-btn" class="btn-channel-action btn-create-room" title="Create private room">
+          <span>+ Room</span>
+        </button>
+      </div>
+    </nav>
+
     <!-- CHAT WORKSPACE -->
     <div class="workspace-layout">
       <!-- MAIN STREAM -->
       <main class="chat-column">
+        <!-- ACTIVE ROOM SUB-HEADER (hidden in global chat) -->
+        <div id="room-banner" class="room-banner hidden">
+          <div class="room-banner-left">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <rect x="3.5" y="7" width="9" height="6.5" rx="1"/>
+              <path d="M5.5 7V5a2.5 2.5 0 015 0v2"/>
+            </svg>
+            <strong id="room-banner-name" class="room-banner-name">Private Room</strong>
+            <span id="room-banner-count" class="room-banner-count font-mono">1/5</span>
+          </div>
+          <div class="room-banner-actions">
+            <button type="button" id="room-settings-btn" class="btn-channel-action hidden" title="Room settings" aria-label="Room settings">
+              <span>Settings</span>
+            </button>
+            <button type="button" id="room-leave-btn" class="btn-channel-action hidden" title="Leave room" aria-label="Leave room">
+              <span>Leave</span>
+            </button>
+          </div>
+        </div>
+
         <!-- SCROLLABLE LOG -->
         <div class="log-viewport" id="messages-container" tabindex="0">
           <div class="history-start" id="history-start">
@@ -291,6 +330,208 @@
     </div>
   </div>
 
+  <!-- CREATE ROOM MODAL (verified users only) -->
+  <div id="create-room-modal" class="modal-layer hidden">
+    <div class="modal-backdrop" data-close-modal="create-room-modal"></div>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="create-room-title">
+      <div class="modal-head">
+        <div class="modal-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="3.5" y="7" width="9" height="6.5" rx="1"/>
+            <path d="M5.5 7V5a2.5 2.5 0 015 0v2"/>
+          </svg>
+        </div>
+        <div>
+          <h2 id="create-room-title">Create Private Room</h2>
+          <p class="modal-subtitle font-mono text-xs">Invite-only room with isolated history</p>
+        </div>
+      </div>
+      <form id="create-room-form" class="modal-form" onsubmit="return false;">
+        <div class="field-block">
+          <label for="room-name-input">Room Name</label>
+          <div class="input-wrap">
+            <input type="text" id="room-name-input" maxlength="40" placeholder="e.g. Late Night Crew" required autocomplete="off">
+          </div>
+        </div>
+        <div class="field-block">
+          <div class="field-label-row">
+            <label for="room-capacity-input">Max Members</label>
+            <span class="font-mono text-xs text-muted">2 – 20 (includes you)</span>
+          </div>
+          <div class="input-wrap">
+            <input type="number" id="room-capacity-input" min="2" max="20" value="5" required class="font-mono">
+          </div>
+        </div>
+        <label class="checkbox-row font-mono text-xs">
+          <input type="checkbox" id="room-auto-invite" checked>
+          <span>Generate invitation link immediately</span>
+        </label>
+        <div id="create-room-error" class="auth-alert font-mono hidden"></div>
+        <div class="modal-foot">
+          <button type="button" class="btn-secondary font-mono" data-close-modal="create-room-modal">Cancel</button>
+          <button type="submit" id="create-room-submit" class="btn-primary-sm font-mono">Create Room</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ROOM CREATION UNAVAILABLE NOTICE (generic — zero thresholds revealed) -->
+  <div id="room-unavailable-modal" class="modal-layer hidden">
+    <div class="modal-backdrop" data-close-modal="room-unavailable-modal"></div>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="room-unavailable-title">
+      <div class="modal-head">
+        <div class="modal-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="8" cy="8" r="6"/>
+            <path d="M8 5v3.5M8 11h.01"/>
+          </svg>
+        </div>
+        <div>
+          <h2 id="room-unavailable-title">Room Creation Unavailable</h2>
+          <p class="modal-subtitle font-mono text-xs">Community access required</p>
+        </div>
+      </div>
+      <div class="modal-body">
+        <p id="room-unavailable-text" class="modal-copy">
+          Room creation is currently unavailable for your account. You need to participate more in the general chat to verify and be able to create a room.
+        </p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-secondary font-mono" data-close-modal="room-unavailable-modal">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- JOIN ROOM BY INVITE MODAL -->
+  <div id="join-room-modal" class="modal-layer hidden">
+    <div class="modal-backdrop" data-close-modal="join-room-modal"></div>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="join-room-title">
+      <div class="modal-head">
+        <div class="modal-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M6 3H3v10h3M9 5l3 3-3 3M12 8H5.5"/>
+          </svg>
+        </div>
+        <div>
+          <h2 id="join-room-title">Join Private Room</h2>
+          <p class="modal-subtitle font-mono text-xs">Enter an invitation code or paste the invite link</p>
+        </div>
+      </div>
+      <form id="join-room-form" class="modal-form" onsubmit="return false;">
+        <div class="field-block">
+          <label for="invite-code-input">Invitation Code or Link</label>
+          <div class="input-wrap">
+            <input type="text" id="invite-code-input" placeholder="orb_... or https://...?invite=orb_..." required autocomplete="off" spellcheck="false" class="font-mono text-sm">
+          </div>
+        </div>
+        <div id="join-room-error" class="auth-alert font-mono hidden"></div>
+        <div class="modal-foot">
+          <button type="button" class="btn-secondary font-mono" data-close-modal="join-room-modal">Cancel</button>
+          <button type="submit" id="join-room-submit" class="btn-primary-sm font-mono">Join Room</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ROOM SETTINGS MODAL (Owner Only) -->
+  <div id="room-settings-modal" class="modal-layer hidden">
+    <div class="modal-backdrop" data-close-modal="room-settings-modal"></div>
+    <div class="modal-box modal-box-wide" role="dialog" aria-modal="true" aria-labelledby="room-settings-title">
+      <div class="modal-head">
+        <div class="modal-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="8" cy="8" r="2.2"/>
+            <path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M12.3 3.7l-1.1 1.1M4.8 11.2l-1.1 1.1"/>
+          </svg>
+        </div>
+        <div>
+          <h2 id="room-settings-title">Room Settings</h2>
+          <p class="modal-subtitle font-mono text-xs" id="settings-room-meta">Owner controls</p>
+        </div>
+      </div>
+
+      <div class="settings-sections">
+        <form id="update-room-form" class="settings-section" onsubmit="return false;">
+          <div class="settings-row-grid">
+            <div class="field-block">
+              <label for="settings-room-name">Room Name</label>
+              <div class="input-wrap">
+                <input type="text" id="settings-room-name" maxlength="40" required autocomplete="off">
+              </div>
+            </div>
+            <div class="field-block">
+              <label for="settings-room-capacity">Capacity (2–20)</label>
+              <div class="input-wrap">
+                <input type="number" id="settings-room-capacity" min="2" max="20" required class="font-mono">
+              </div>
+            </div>
+          </div>
+          <div id="settings-error" class="auth-alert font-mono hidden"></div>
+          <div class="settings-actions">
+            <button type="submit" class="btn-primary-sm font-mono">Save Changes</button>
+          </div>
+        </form>
+
+        <div class="settings-section">
+          <div class="settings-section-head">
+            <span class="settings-label font-mono">INVITATIONS</span>
+            <div class="settings-inline-btns">
+              <button type="button" id="generate-invite-btn" class="btn-channel-action font-mono">New Invite</button>
+              <button type="button" id="revoke-all-invites-btn" class="btn-channel-action font-mono">Revoke All</button>
+            </div>
+          </div>
+          <div id="generated-invite-box" class="key-card hidden">
+            <code id="generated-invite-link" class="font-mono"></code>
+            <button type="button" id="copy-invite-btn" class="btn-copy font-mono">Copy</button>
+          </div>
+          <p id="generated-invite-note" class="field-hint font-mono hidden">
+            Copy this invite now — only its cryptographic hash is stored on the server.
+          </p>
+          <div id="active-invites-list" class="invites-list font-mono text-xs"></div>
+        </div>
+
+        <div class="settings-section">
+          <span class="settings-label font-mono">MEMBERS</span>
+          <div id="settings-members-list" class="settings-members-list"></div>
+        </div>
+
+        <div class="settings-section danger-zone">
+          <div>
+            <span class="settings-label font-mono">DELETE ROOM</span>
+            <p class="field-hint font-mono">Immediately removes all members and revokes invitations.</p>
+          </div>
+          <button type="button" id="delete-room-btn" class="btn-danger font-mono">Delete Room</button>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn-secondary font-mono" data-close-modal="room-settings-modal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- REUSABLE CONFIRMATION DIALOG -->
+  <div id="confirm-modal" class="modal-layer hidden">
+    <div class="modal-backdrop" data-close-modal="confirm-modal"></div>
+    <div class="modal-box modal-box-sm" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="confirm-modal-title">Confirm Action</h2>
+        </div>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-modal-message" class="modal-copy"></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-secondary font-mono" id="confirm-cancel-btn">Cancel</button>
+        <button type="button" class="btn-danger font-mono" id="confirm-accept-btn">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="app-toast" class="app-toast font-mono hidden" role="status" aria-live="polite"></div>
+
   <!-- SHARED EMOJI PICKER POPOVER -->
   <div id="emoji-picker-popover" class="emoji-popover hidden" role="dialog" aria-label="Emoji picker"></div>
 
@@ -298,7 +539,9 @@
   <script src="/socket.io/socket.io.js" defer></script>
   <script src="js/chat-utils.js" defer></script>
   <script src="js/chat-ui.js" defer></script>
+  <script src="js/rooms-ui.js" defer></script>
   <script src="js/chat-socket.js" defer></script>
+  <script src="js/rooms-socket.js" defer></script>
   <!-- Orbital background animation -->
   <script src="js/blackhole-shaders.js" defer></script>
   <script src="js/blackhole-renderer.js" defer></script>

@@ -31,6 +31,9 @@
       tryAllTransports: true
     });
     state.socket = socket;
+    if (ctx.roomsSocket) {
+      ctx.roomsSocket.bindRoomSocketEvents(socket);
+    }
 
     socket.on('connect', () => {
       dom.connIndicator.className = 'status-indicator live';
@@ -53,13 +56,19 @@
       dom.claimBtn.querySelector('span').textContent = 'Join';
 
       state.currentUser = data.username;
-      state.currentToken = data.token;
+      if (data.token) {
+        state.currentToken = data.token;
+        localStorage.setItem('orbit_chat_token', state.currentToken);
+      }
       localStorage.setItem('orbit_chat_username', state.currentUser);
-      localStorage.setItem('orbit_chat_token', state.currentToken);
 
       dom.currentUsernameBadge.textContent = `@${state.currentUser}`;
       dom.authModal.classList.add('hidden');
       dom.app.classList.remove('hidden');
+
+      if (ctx.roomsSocket) {
+        ctx.roomsSocket.onAuthenticatedRoomsInit(data);
+      }
 
       state.pendingRows.clear();
       state.reactionMap.clear();
@@ -82,6 +91,7 @@
       }
 
       if (data.onlineUsers) {
+        state.globalOnlineUsers = data.onlineUsers;
         updateUsers(data.onlineUsers);
       }
 
@@ -107,6 +117,10 @@
     });
 
     socket.on('chat:message', (msg) => {
+      state.globalMessages.push(msg);
+      if (state.globalMessages.length > 100) state.globalMessages.shift();
+      if (state.activeRoomId) return;
+
       if (msg.clientMsgId && state.pendingRows.has(msg.clientMsgId)) {
         const pendingRow = state.pendingRows.get(msg.clientMsgId);
         state.pendingRows.delete(msg.clientMsgId);
@@ -133,23 +147,45 @@
       }
     });
 
+    socket.on('chat:deleted', (data) => {
+      if (!data || !data.messageId) return;
+      state.globalMessages = state.globalMessages.filter((m) => m.id !== data.messageId);
+      if (state.activeRoomId) return;
+      const el = dom.messagesList.querySelector(
+        `.log-row[data-id="${CSS.escape(String(data.messageId))}"]`
+      );
+      if (el) el.remove();
+    });
+
+    socket.on('chat:error', (data) => {
+      if (ctx.rooms && data && data.error) {
+        ctx.rooms.showToast(data.error, true);
+      }
+    });
+
     socket.on('reaction:update', (data) => {
       if (!data || !data.messageId) return;
+      const gMsg = state.globalMessages.find((m) => m.id === data.messageId);
+      if (gMsg) gMsg.reactions = data.reactions || {};
+      if (state.activeRoomId) return;
       updateRowReactions(data.messageId, data.reactions || {});
     });
 
     socket.on('chat:system', (data) => {
+      if (state.activeRoomId) return;
       appendSystemNotice(data.text);
     });
 
     socket.on('presence:update', (data) => {
       if (data.onlineUsers) {
-        updateUsers(data.onlineUsers);
+        state.globalOnlineUsers = data.onlineUsers;
+        if (!state.activeRoomId) updateUsers(data.onlineUsers);
       }
     });
 
     socket.on('typing:update', (data) => {
       if (data.username === state.currentUser) return;
+      if ((data.roomId || null) !== (state.activeRoomId || null)) return;
 
       if (data.isTyping) {
         state.activeTypers.add(data.username);
@@ -230,14 +266,20 @@
     if (!state.socket) return;
     if (!state.isCurrentlyTyping && val.trim().length > 0) {
       state.isCurrentlyTyping = true;
-      state.socket.emit('typing:start');
+      state.socket.emit(
+        'typing:start',
+        state.activeRoomId ? { roomId: state.activeRoomId } : undefined
+      );
     }
 
     clearTimeout(state.typingTimeout);
     state.typingTimeout = setTimeout(() => {
       if (state.isCurrentlyTyping) {
         state.isCurrentlyTyping = false;
-        state.socket.emit('typing:stop');
+        state.socket.emit(
+          'typing:stop',
+          state.activeRoomId ? { roomId: state.activeRoomId } : undefined
+        );
       }
     }, 1500);
   });
@@ -266,7 +308,16 @@
     const row = appendMessage(optimisticMsg, true, dom.messagesList, true);
     state.pendingRows.set(clientMsgId, row);
 
-    state.socket.emit('chat:send', { text, clientMsgId, replyTo: replyPayload });
+    if (state.activeRoomId) {
+      state.socket.emit('room:message:send', {
+        roomId: state.activeRoomId,
+        text,
+        clientMsgId,
+        replyTo: replyPayload
+      });
+    } else {
+      state.socket.emit('chat:send', { text, clientMsgId, replyTo: replyPayload });
+    }
     if (state.activeReply) clearReplyTarget();
     dom.messageInput.value = '';
     state.lastMsgValueLen = 0;
@@ -277,7 +328,10 @@
     if (state.isCurrentlyTyping) {
       state.isCurrentlyTyping = false;
       clearTimeout(state.typingTimeout);
-      state.socket.emit('typing:stop');
+      state.socket.emit(
+        'typing:stop',
+        state.activeRoomId ? { roomId: state.activeRoomId } : undefined
+      );
     }
 
     dom.messageInput.focus();
