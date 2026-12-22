@@ -41,6 +41,7 @@
   let framePtr = 0;
   let frameLen = 32;
   let colorsPtr = 0;
+  let noiseTex = null;
 
   let activeMode = getSavedMode();
   let gl = null;
@@ -165,6 +166,7 @@
     gl.uniform3f(su.uCool, colors[6], colors[7], colors[8]);
     gl.uniform1f(su.uStars, Math.max(0, props.starBrightness));
     gl.uniform1f(su.uEncode, hdr ? 0 : 1);
+    gl.uniform1i(su.uNoise, 2);
     uploadFramingUniforms(f);
 
     gl.useProgram(blendProg.program);
@@ -207,8 +209,25 @@
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
+    createNoiseTexture();
     uploadStaticUniforms();
     return true;
+  }
+
+  function createNoiseTexture() {
+    if (noiseTex) gl.deleteTexture(noiseTex);
+    const size = wasm.bh_noise_size();
+    const ptr = wasm.bh_noise_ptr();
+    const data = new Uint8Array(wasm.memory.buffer, ptr, size * size * 4);
+    noiseTex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, noiseTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   function dropTargets() {
@@ -331,6 +350,7 @@
     if (f[25] > 0.5) resize(true);
 
     pass(sceneProg, scene);
+    bind(noiseTex, 2);
     const u = sceneProg.u;
     gl.uniform1f(u.uTime, f[0]);
     gl.uniform3f(u.uCamPos, f[1], f[2], f[3]);

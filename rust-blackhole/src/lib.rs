@@ -457,6 +457,50 @@ pub extern "C" fn bh_colors_ptr() -> *const f32 {
     }
 }
 
+/// Generates a tileable 256x256 RGBA8 noise lookup texture for O(1) 3D value noise.
+/// R stores lattice value at (x, y); G stores lattice value at (x - 37, y - 17) mod 256
+/// so a single bilinear fetch yields both z-slices: `mix(rg.x, rg.y, fract(z))`.
+pub const NOISE_SIZE: usize = 256;
+pub const NOISE_BYTES: usize = NOISE_SIZE * NOISE_SIZE * 4;
+
+#[inline]
+fn hash_u32(x: u32, y: u32) -> u8 {
+    let mut h = x.wrapping_mul(374761393).wrapping_add(y.wrapping_mul(668265263));
+    h = (h ^ (h >> 13)).wrapping_mul(1274126177);
+    h = h ^ (h >> 16);
+    (h & 0xFF) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn bh_noise_ptr() -> *const u8 {
+    static mut NOISE_TEX: [u8; NOISE_BYTES] = [0; NOISE_BYTES];
+    static mut NOISE_READY: bool = false;
+    unsafe {
+        if !NOISE_READY {
+            for y in 0..NOISE_SIZE {
+                for x in 0..NOISE_SIZE {
+                    let r = hash_u32(x as u32, y as u32);
+                    let sx = (x + NOISE_SIZE - 37) & 255;
+                    let sy = (y + NOISE_SIZE - 17) & 255;
+                    let g = hash_u32(sx as u32, sy as u32);
+                    let idx = (y * NOISE_SIZE + x) * 4;
+                    NOISE_TEX[idx] = r;
+                    NOISE_TEX[idx + 1] = g;
+                    NOISE_TEX[idx + 2] = hash_u32((x as u32) ^ 0x5A, (y as u32) ^ 0xA5);
+                    NOISE_TEX[idx + 3] = 255;
+                }
+            }
+            NOISE_READY = true;
+        }
+        core::ptr::addr_of!(NOISE_TEX) as *const u8
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn bh_noise_size() -> u32 {
+    NOISE_SIZE as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

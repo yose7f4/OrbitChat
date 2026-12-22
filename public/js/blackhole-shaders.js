@@ -48,8 +48,9 @@ uniform float uStars;
 uniform float uEncode;
 uniform vec2  uJitter;
 uniform float uSeed;
+uniform sampler2D uNoise;
 
-/* --- noise ---------------------------------------------------------------- */
+/* --- noise (hardware-filtered 2D-packed 3D LUT texture) ------------------- */
 
 float hash13(vec3 p) {
   p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
@@ -61,19 +62,9 @@ float vnoise(vec3 x) {
   vec3 i = floor(x);
   vec3 f = fract(x);
   f = f * f * (3.0 - 2.0 * f);
-  float n000 = hash13(i);
-  float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
-  float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
-  float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
-  float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
-  float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
-  float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
-  float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
-  return mix(
-    mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
-    mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
-    f.z
-  );
+  vec2 uv = (i.xy + vec2(37.0, 17.0) * i.z) + f.xy;
+  vec2 rg = texture2D(uNoise, (uv + 0.5) * 0.00390625).rg;
+  return mix(rg.x, rg.y, f.z);
 }
 
 /** lod fades the finest octave out, for rays whose steps are too long to see it. */
@@ -115,7 +106,8 @@ void gasAt(vec3 p, float rd, float dt, out float dens, out vec3 tint, out float 
 
   float lod = clamp(1.0 - dt * uGrain * 14.0, 0.0, 1.0);
 
-  float phi = atan(p.z, p.x);
+  // Algebraic rotation avoids atan() + extra trig per disk sample
+  vec2 base = p.xz * uGrain;
   float omega = uSpin * invRd * sqrt(invRd);
   float lr = log(rd) * 1.1 + uSpin * uTime * 0.05;
 
@@ -124,19 +116,30 @@ void gasAt(vec3 p, float rd, float dt, out float dens, out vec3 tint, out float 
   float fB = fract(u + 0.5);
   float w = abs(2.0 * fA - 1.0);
 
-  float rdGrain = rd * uGrain;
   float clouds;
-  if (w < 0.005) {
-    float angA = phi + omega * fA * WIND_CYCLE;
-    clouds = fbm(vec3(vec2(cos(angA), sin(angA)) * rdGrain, lr), lod);
-  } else if (w > 0.995) {
-    float angB = phi + omega * fB * WIND_CYCLE;
-    clouds = fbm(vec3(vec2(cos(angB), sin(angB)) * rdGrain, lr + 40.0), lod);
+  if (w < 0.025) {
+    float aA = omega * fA * WIND_CYCLE;
+    float cA = cos(aA);
+    float sA = sin(aA);
+    vec2 rotA = vec2(base.x * cA - base.y * sA, base.x * sA + base.y * cA);
+    clouds = fbm(vec3(rotA, lr), lod);
+  } else if (w > 0.975) {
+    float aB = omega * fB * WIND_CYCLE;
+    float cB = cos(aB);
+    float sB = sin(aB);
+    vec2 rotB = vec2(base.x * cB - base.y * sB, base.x * sB + base.y * cB);
+    clouds = fbm(vec3(rotB, lr + 40.0), lod);
   } else {
-    float angA = phi + omega * fA * WIND_CYCLE;
-    float angB = phi + omega * fB * WIND_CYCLE;
-    float cloudsA = fbm(vec3(vec2(cos(angA), sin(angA)) * rdGrain, lr), lod);
-    float cloudsB = fbm(vec3(vec2(cos(angB), sin(angB)) * rdGrain, lr + 40.0), lod);
+    float aA = omega * fA * WIND_CYCLE;
+    float aB = omega * fB * WIND_CYCLE;
+    float cA = cos(aA);
+    float sA = sin(aA);
+    float cB = cos(aB);
+    float sB = sin(aB);
+    vec2 rotA = vec2(base.x * cA - base.y * sA, base.x * sA + base.y * cA);
+    vec2 rotB = vec2(base.x * cB - base.y * sB, base.x * sB + base.y * cB);
+    float cloudsA = fbm(vec3(rotA, lr), lod);
+    float cloudsB = fbm(vec3(rotB, lr + 40.0), lod);
     clouds = mix(cloudsA, cloudsB, w);
   }
 
@@ -221,7 +224,7 @@ void main() {
 
     float invR = inversesqrt(r2);
     float r = r2 * invR;
-    float dt = clamp(0.14 * (r - 1.0), 0.025, 1.1);
+    float dt = clamp(0.14 * (r - 1.0), 0.025, r > diskCheckR ? 1.8 : 1.1);
 
     if (r < diskCheckR) {
       float rn = clamp((r - uDiskIn) / diskRange, 0.0, 1.0);

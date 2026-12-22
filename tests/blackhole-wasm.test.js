@@ -79,4 +79,23 @@ describe('Rust/WASM black hole simulation kernel', () => {
     }
     expect(triggeredResize).toBe(true);
   });
+
+  it('generates a seamless 256x256 packed 3D noise texture', () => {
+    const size = wasm.bh_noise_size();
+    expect(size).toBe(256);
+    const ptr = wasm.bh_noise_ptr();
+    const tex = new Uint8Array(wasm.memory.buffer, ptr, size * size * 4);
+    for (const [x, y] of [
+      [0, 0],
+      [40, 20],
+      [255, 255]
+    ]) {
+      const idx = (y * size + x) * 4;
+      const sx = (x + size - 37) & 255;
+      const sy = (y + size - 17) & 255;
+      const shiftedIdx = (sy * size + sx) * 4;
+      expect(tex[idx + 1]).toBe(tex[shiftedIdx]);
+      expect(tex[idx + 3]).toBe(255);
+    }
+  });
 });
