@@ -16,6 +16,9 @@ function createMockSupabase(responses) {
         eq() {
           return chain;
         },
+        is() {
+          return chain;
+        },
         in() {
           return Promise.resolve(queue.shift() || { data: [], error: null });
         },
@@ -50,10 +53,13 @@ function createMockSupabase(responses) {
           return Promise.resolve(queue.shift() || { data: null, error: null });
         }
       };
-      // Support awaiting select().eq() directly for reaction listing
       chain.then = (resolve, reject) =>
         Promise.resolve(queue.shift() || { data: [], error: null }).then(resolve, reject);
       return chain;
+    },
+    rpc() {
+      const queue = responses._rpc || [];
+      return Promise.resolve(queue.shift() || { data: null, error: null });
     }
   };
 }
@@ -61,10 +67,21 @@ function createMockSupabase(responses) {
 describe('Supabase adapter', () => {
   const logger = createLogger({ level: 'silent' });
 
-  it('fetches and inserts users including conflict handling', async () => {
+  it('fetches and inserts users with hashed token fields and conflict handling', async () => {
+    const hash = 'a'.repeat(64);
     const client = createMockSupabase({
       orbit_users: [
-        { data: { username: 'alice', secret_token: 'key_1', created_at: 1 }, error: null },
+        {
+          data: {
+            username: 'alice',
+            secret_token: null,
+            secret_token_hash: hash,
+            is_verified: false,
+            verified_at: null,
+            created_at: 1
+          },
+          error: null
+        },
         { data: null, error: { message: 'boom' } },
         { error: null },
         { error: { code: '23505', message: 'duplicate' } },
@@ -74,17 +91,20 @@ describe('Supabase adapter', () => {
     const adapter = createSupabaseAdapter({ client, logger });
 
     expect(adapter.type).toBe('supabase');
-    expect((await adapter.getUser('alice')).data.username).toBe('alice');
+    const fetched = await adapter.getUser('alice');
+    expect(fetched.data.username).toBe('alice');
+    expect(fetched.data.secret_token_hash).toBe(hash);
     expect((await adapter.getUser('alice')).error).toBeTruthy();
-    expect((await adapter.insertUser('bob', 'key_2', 2)).conflict).toBe(false);
-    expect((await adapter.insertUser('bob', 'key_2', 2)).conflict).toBe(true);
-    expect((await adapter.insertUser('bob', 'key_2', 2)).error).toBeTruthy();
+    expect((await adapter.insertUser('bob', hash, 2)).conflict).toBe(false);
+    expect((await adapter.insertUser('bob', hash, 2)).conflict).toBe(true);
+    expect((await adapter.insertUser('bob', hash, 2)).error).toBeTruthy();
     adapter.close();
   });
 
   it('inserts messages, toggles reactions, and loads recent messages with reactions', async () => {
     const client = createMockSupabase({
       orbit_messages: [
+        // insertMessage ok
         {
           data: {
             id: 10,
@@ -97,10 +117,13 @@ describe('Supabase adapter', () => {
           },
           error: null
         },
-        {
-          data: null,
-          error: { message: 'insert failed' }
-        },
+        // insertMessage error
+        { data: null, error: { message: 'insert failed' } },
+        // toggleReaction #1 message author check
+        { data: { id: 10, username: 'alice', deleted_at: null }, error: null },
+        // toggleReaction #2 message author check
+        { data: { id: 10, username: 'alice', deleted_at: null }, error: null },
+        // getRecentMessages ok
         {
           data: [
             {
@@ -115,21 +138,16 @@ describe('Supabase adapter', () => {
           ],
           error: null
         },
-        {
-          data: null,
-          error: { message: 'list failed' }
-        }
+        // getRecentMessages error
+        { data: null, error: { message: 'list failed' } }
       ],
       orbit_reactions: [
-        // toggle on (not existing -> insert -> list)
         { data: null, error: null },
         { error: null },
         { data: [{ username: 'alice', emoji: '⚡' }], error: null },
-        // toggle off (existing -> delete -> list)
         { data: { emoji: '⚡' }, error: null },
         { error: null },
         { data: [], error: null },
-        // batch load for recent messages
         { data: [{ message_id: 10, username: 'alice', emoji: '🚀' }], error: null }
       ]
     });

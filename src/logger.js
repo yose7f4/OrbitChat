@@ -6,6 +6,8 @@ const LEVELS = {
   silent: 100
 };
 
+const SENSITIVE_KEY_RE = /token|secret|key|password|authorization|invite|cookie/i;
+
 function resolveThreshold(level) {
   const normalized = String(level || process.env.LOG_LEVEL || 'info').toLowerCase();
   return Object.hasOwn(LEVELS, normalized) ? LEVELS[normalized] : LEVELS.info;
@@ -20,17 +22,27 @@ function serializeError(err) {
   };
 }
 
+function sanitizeValue(value, depth = 0) {
+  if (depth > 4) return '[Truncated]';
+  if (value instanceof Error) return serializeError(value);
+  if (Array.isArray(value)) return value.slice(0, 20).map((item) => sanitizeValue(item, depth + 1));
+  if (value && typeof value === 'object') {
+    const clean = {};
+    for (const [key, entry] of Object.entries(value)) {
+      clean[key] = SENSITIVE_KEY_RE.test(key) ? '[REDACTED]' : sanitizeValue(entry, depth + 1);
+    }
+    return clean;
+  }
+  return value;
+}
+
 function sanitizeMeta(meta) {
   if (!meta || typeof meta !== 'object') return undefined;
-  const clean = {};
-  for (const [key, value] of Object.entries(meta)) {
-    clean[key] = value instanceof Error ? serializeError(value) : value;
-  }
-  return clean;
+  return sanitizeValue(meta, 0);
 }
 
 /**
- * Creates a lightweight structured JSON logger.
+ * Creates a lightweight structured JSON logger that automatically redacts secrets.
  * @param {{ service?: string, level?: string, stream?: { write: (s: string) => void } }} options
  */
 function createLogger(options = {}) {

@@ -56,11 +56,12 @@ describe('HTTP & Socket.io server integration', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('serves pre-compressed static assets with ETag, 304, and security headers', async () => {
+  it('serves pre-compressed static assets with ETag, 304, WASM, and CSP headers', async () => {
     const res = await request(chat.app).get('/').set('Accept-Encoding', 'gzip');
     expect(res.status).toBe(200);
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(res.headers['content-security-policy']).toContain('wasm-unsafe-eval');
     expect(res.headers.etag).toBeTruthy();
 
     const notModified = await request(chat.app).get('/').set('If-None-Match', res.headers.etag);
@@ -69,7 +70,9 @@ describe('HTTP & Socket.io server integration', () => {
     for (const scriptPath of [
       '/js/chat-utils.js',
       '/js/chat-ui.js',
+      '/js/rooms-ui.js',
       '/js/chat-socket.js',
+      '/js/rooms-socket.js',
       '/js/blackhole-shaders.js',
       '/js/blackhole-renderer.js'
     ]) {
@@ -82,7 +85,7 @@ describe('HTTP & Socket.io server integration', () => {
     expect(wasmRes.headers['content-type']).toContain('application/wasm');
   });
 
-  it('validates and authenticates via POST /api/auth', async () => {
+  it('validates and authenticates via POST /api/auth without exposing existing tokens', async () => {
     const invalid = await request(chat.app).post('/api/auth').send({ username: '   ' });
     expect(invalid.status).toBe(400);
     expect(invalid.body.success).toBe(false);
@@ -91,15 +94,17 @@ describe('HTTP & Socket.io server integration', () => {
     expect(claim.status).toBe(200);
     expect(claim.body.success).toBe(true);
     expect(claim.body.isNew).toBe(true);
+    expect(claim.body.token).toMatch(/^key_/);
 
     const dup = await request(chat.app).post('/api/auth').send({ username: 'alpha' });
-    expect(dup.status).toBe(400);
+    expect(dup.status).toBe(401);
 
     const login = await request(chat.app)
       .post('/api/auth')
       .send({ username: 'alpha', token: claim.body.token });
     expect(login.status).toBe(200);
     expect(login.body.isNew).toBe(false);
+    expect(login.body.token).toBeUndefined();
   });
 
   it('broadcasts messages, replies, reactions, and typing events between clients', async () => {

@@ -46,7 +46,7 @@ describe('SQLite database client', () => {
     const ok = await db.claimOrAuthenticateUser('!alice', claim.token);
     expect(ok.success).toBe(true);
     expect(ok.isNew).toBe(false);
-    expect(ok.token).toBe(claim.token);
+    expect(ok.token).toBeUndefined();
 
     const bad = await db.claimOrAuthenticateUser('!alice', 'wrong_key_123');
     expect(bad.success).toBe(false);

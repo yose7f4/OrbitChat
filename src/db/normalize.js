@@ -1,8 +1,8 @@
-const crypto = require('node:crypto');
+const { generateSecretToken, generateInviteCode, hashToken } = require('../security');
 
-function generateSecretToken() {
-  return `key_${crypto.randomBytes(16).toString('hex')}`;
-}
+// Exact generic message shown when unverified user attempts room creation (never leak thresholds!)
+const ROOM_UNAVAILABLE_ERROR =
+  'Room creation is currently unavailable for your account. You need to participate more in the general chat to verify and be able to create a room.';
 
 function normalizeReplyTo(replyTo) {
   if (!replyTo || typeof replyTo !== 'object') return null;
@@ -49,13 +49,29 @@ function formatMessageRow(row, reactionsObj) {
           text: row.reply_to_text || ''
         }
       : null;
-  return {
+  const msg = {
     id: Number(row.id),
     username: row.username,
     text: row.text,
     timestamp: Number(row.timestamp),
     replyTo,
     reactions: reactionsObj || {}
+  };
+  if (row.room_id) msg.roomId = row.room_id;
+  return msg;
+}
+
+function formatRoomSummary(row, memberCount = 1, role = 'member') {
+  return {
+    id: row.id,
+    name: row.name,
+    ownerUsername: row.owner_username,
+    maxCapacity: Number(row.max_capacity),
+    memberCount: Number(memberCount),
+    role,
+    status: row.status,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at || row.created_at)
   };
 }
 
@@ -71,15 +87,20 @@ function createBoundedMap(maxSize) {
       }
       map.set(key, value);
     },
+    delete: (key) => map.delete(key),
     size: () => map.size
   };
 }
 
 module.exports = {
+  ROOM_UNAVAILABLE_ERROR,
   generateSecretToken,
+  generateInviteCode,
+  hashToken,
   normalizeReplyTo,
   buildReactionMapFromRows,
   groupReactions,
   formatMessageRow,
+  formatRoomSummary,
   createBoundedMap
 };
