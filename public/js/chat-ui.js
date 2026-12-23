@@ -488,7 +488,11 @@
 
   dom.showKeyBtn.addEventListener('click', () => {
     dom.modalUsername.textContent = `@${state.currentUser}`;
-    dom.modalKeyText.textContent = state.currentToken;
+    const hasKey = Boolean(state.currentToken);
+    dom.modalKeyText.textContent = hasKey
+      ? state.currentToken
+      : 'Not cached in this browser. Sign out and sign in with your key.';
+    dom.copyKeyBtn.disabled = !hasKey;
     dom.copyLabel.textContent = 'Copy';
     dom.copyKeyBtn.classList.remove('copied');
     dom.keyModal.classList.remove('hidden');
@@ -499,6 +503,7 @@
   dom.modalBackdrop.addEventListener('click', closeModal);
 
   dom.copyKeyBtn.addEventListener('click', () => {
+    if (!state.currentToken) return;
     const showCopied = () => {
       dom.copyLabel.textContent = 'Copied!';
       dom.copyKeyBtn.classList.add('copied');

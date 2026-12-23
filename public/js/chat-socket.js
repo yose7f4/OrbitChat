@@ -56,9 +56,13 @@
       dom.claimBtn.querySelector('span').textContent = 'Join';
 
       state.currentUser = data.username;
-      if (data.token) {
-        state.currentToken = data.token;
+      const resolvedToken = data.token || token || '';
+      if (resolvedToken) {
+        state.currentToken = resolvedToken;
         localStorage.setItem('orbit_chat_token', state.currentToken);
+      } else {
+        state.currentToken = '';
+        localStorage.removeItem('orbit_chat_token');
       }
       localStorage.setItem('orbit_chat_username', state.currentUser);
 
