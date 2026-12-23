@@ -2,7 +2,7 @@
 
 > A quiet, terminal-adjacent, real-time chat tool with permanent handle reservation, hashed device-bound auth, private invite-only rooms, dual-backend persistence (Supabase or native SQLite), and zero registration.
 
-OrbitChat is an open-source real-time broadcast and chat workspace with a custom WebGL relativistic black hole backdrop (with a Rust/WASM noise kernel and automatic Phone Mode), permanent username reservation, SHA-256 hashed private keys, private invite-only rooms, real-time emoji reactions, message replies with jump-to-original highlighting, and Tasteful Dark System styling.
+OrbitChat is an open-source real-time broadcast and chat workspace with a custom WebGL relativistic black hole backdrop (with automatic Phone Mode), permanent username reservation, SHA-256 hashed private keys, private invite-only rooms, real-time emoji reactions, message replies with jump-to-original highlighting, and Tasteful Dark System styling.
 
 ---
 
@@ -14,7 +14,7 @@ OrbitChat is an open-source real-time broadcast and chat workspace with a custom
 - **Real-Time Log Stream**: Instant bidirectional messaging via Socket.io with message grouping, optimistic sends, soft deletion, typing indicators, and a left-gutter acid-lime marker (`#C6FF3D`) for own messages.
 - **Emoji Picker & Persisted Reactions**: Insert emojis at the cursor in the composer, toggle quick preset reactions (`👍`, `⚡`), or pick from the full reaction popover — persisted in SQLite or Supabase.
 - **Message Replies**: Reply to any message with a composer preview bar and jump-to-original scroll highlight.
-- **Relativistic WebGL Backdrop**: Multi-pass Schwarzschild ray-marched accretion disk accelerated by a Rust/WASM dual-slice noise LUT, Halton TAA, bloom, adaptive quality governor, tab-visibility pause, and `LITE`/`FULL`/`OFF` Phone Mode toggle.
+- **Relativistic WebGL Backdrop**: Multi-pass Schwarzschild ray-marched accretion disk with Halton TAA, bloom, adaptive quality governor, tab-visibility pause, and `LITE`/`FULL`/`OFF` Phone Mode toggle.
 - **Web Audio Cues**: Lightweight synthesized chime using a shared `AudioContext`.
 
 ---
@@ -41,7 +41,6 @@ flowchart LR
 ├── migrations/
 │   ├── 001_security_and_private_rooms_sqlite.sql
 │   └── 001_security_and_private_rooms_supabase.sql
-├── rust-blackhole/                # Rust/WASM kernel compiling to public/wasm/orbit_blackhole.wasm
 ├── src/
 │   ├── chat-server.js             # Express + Socket.io app factory, CORS allowlist, CSP, rate limits
 │   ├── room-handlers.js           # Private room Socket.IO handlers & presence tracking
@@ -57,7 +56,6 @@ flowchart LR
 ├── public/
 │   ├── index.html                 # Application markup & room modals
 │   ├── style.css                  # Taste v2 dark stylesheet
-│   ├── wasm/orbit_blackhole.wasm  # Compiled Rust/WASM noise texture generator
 │   └── js/
 │       ├── chat-utils.js          # Shared DOM refs, state, formatting & audio helpers
 │       ├── chat-ui.js             # Message rendering, reactions, replies, modals & drawer
@@ -65,7 +63,7 @@ flowchart LR
 │       ├── rooms-ui.js            # Channel bar, room banner, settings/invite/confirm modals
 │       ├── rooms-socket.js        # Room Socket.io events & isolated channel state switching
 │       ├── blackhole-shaders.js   # GLSL shader programs & simulation config
-│       └── blackhole-renderer.js  # WebGL pipeline, WASM loader, Phone Mode & input loop
+│       └── blackhole-renderer.js  # WebGL pipeline, adaptive quality, Phone Mode & input loop
 ├── components/ui/
 │   ├── blackhole-hero-section.tsx # Standalone React hero component
 │   ├── demo.tsx                   # Hero demo wrapper
@@ -77,8 +75,7 @@ flowchart LR
     ├── security.test.js           # Hashing, migration, CORS, rate limit & Vercel DB guard tests
     ├── verification-and-rooms.test.js # Verification anti-abuse & private room lifecycle tests
     ├── server-integration.test.js # HTTP + Socket.io end-to-end integration tests
-    ├── blackhole-utils.test.js    # Shader helper & logger tests
-    └── blackhole-wasm.test.js     # Compiled WASM noise kernel tests
+    └── blackhole-utils.test.js    # Shader helper & logger tests
 ```
 
 ---

@@ -56,12 +56,13 @@ describe('HTTP & Socket.io server integration', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('serves pre-compressed static assets with ETag, 304, WASM, and CSP headers', async () => {
+  it('serves pre-compressed static assets with ETag, 304, and CSP headers', async () => {
     const res = await request(chat.app).get('/').set('Accept-Encoding', 'gzip');
     expect(res.status).toBe(200);
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['x-frame-options']).toBe('SAMEORIGIN');
-    expect(res.headers['content-security-policy']).toContain('wasm-unsafe-eval');
+    expect(res.headers['content-security-policy']).toContain("default-src 'self'");
+    expect(res.headers['content-security-policy']).not.toContain('wasm-unsafe-eval');
     expect(res.headers.etag).toBeTruthy();
 
     const notModified = await request(chat.app).get('/').set('If-None-Match', res.headers.etag);
@@ -79,10 +80,6 @@ describe('HTTP & Socket.io server integration', () => {
       const scriptRes = await request(chat.app).get(scriptPath);
       expect(scriptRes.status).toBe(200);
     }
-
-    const wasmRes = await request(chat.app).get('/wasm/orbit_blackhole.wasm');
-    expect(wasmRes.status).toBe(200);
-    expect(wasmRes.headers['content-type']).toContain('application/wasm');
   });
 
   it('validates and authenticates via POST /api/auth without exposing existing tokens', async () => {

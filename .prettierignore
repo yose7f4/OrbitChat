@@ -1,7 +1,5 @@
 node_modules/
 coverage/
-rust-blackhole/
-public/wasm/
 package-lock.json
 public/style.css
 public/index.html
